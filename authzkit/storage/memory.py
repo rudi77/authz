@@ -404,7 +404,10 @@ class InMemoryStore:
         application_id: str | None = None,
         description: str | None = None,
     ) -> Permission:
-        permission = Permission.from_name(name, application_id=application_id)
+        # Unique per application: two applications may use the same name.
+        permission = Permission.from_name(
+            name, id=f"{application_id or 'platform'}:{name}", application_id=application_id
+        )
         self.permissions[permission.id] = permission
         return permission
 

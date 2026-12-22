@@ -36,10 +36,10 @@ def env(request, temp_db_url):
     tenant = store.create_tenant(slug="acme", name="ACME")
     app = store.create_application(slug="app", name="App")
     other_app = store.create_application(slug="other", name="Other")
-    for a, resource in ((app, "docs"), (other_app, "other")):
-        for action in ("read", "write"):
-            store.create_permission(name=f"{resource}.{action}", application_id=a.id)
-        for name, perms in (("reader", {f"{resource}.read"}), ("writer", {f"{resource}.write"})):
+    for a in (app, other_app):  # same names in both applications
+        for p in ("docs.read", "docs.write"):
+            store.create_permission(name=p, application_id=a.id)
+        for name, perms in (("reader", {"docs.read"}), ("writer", {"docs.write"})):
             role = store.create_role(name=name, scope=RoleScope.APPLICATION, application_id=a.id)
             store.set_role_permissions(role.id, perms)
     user, _ = store.upsert_user_from_identity(
@@ -184,7 +184,7 @@ def test_set_group_roles_replaces_one_application_only(env):
     env.store.set_group_roles(env.group, application_id=env.app, role_names={"writer"})
     assert _permissions(env) == {"docs.write"}
     env.store.set_group_roles(env.group, application_id=env.app, role_names=set())
-    assert _permissions(env, app=env.other_app) == {"other.write"}
+    assert _permissions(env, app=env.other_app) == {"docs.write"}
 
 
 def test_unknown_role_changes_nothing(env):

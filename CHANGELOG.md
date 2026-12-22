@@ -17,6 +17,8 @@
 
 - `POST /v1/resolve-context` returned no permissions for a user with only a
   tenant-wide membership.
+- `InMemoryStore`: two applications can use the same permission name; the
+  second one used to replace the first one's.
 
 ### Changed
 
