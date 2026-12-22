@@ -24,6 +24,7 @@ from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from authzkit.audit.logger import ChangeAudit
 from authzkit.provisioning import UserRef
 from authzkit.scim.protocol import (
     GROUP_ATTRIBUTES,
@@ -70,9 +71,33 @@ def _conflict(detail: str) -> ScimError:
 
 
 class ScimDirectory:
-    def __init__(self, store: SqlAlchemyStore, mapping: TenantIdentityMapping) -> None:
+    """One IdP's view of one tenant. ``audit`` records every change in its transaction; repeated requests
+    that change nothing leave no entry."""
+
+    def __init__(
+        self,
+        store: SqlAlchemyStore,
+        mapping: TenantIdentityMapping,
+        *,
+        audit: ChangeAudit | None = None,
+    ) -> None:
         self.store = store
         self.mapping = mapping
+        self.audit = audit
+
+    def _record_user(
+        self, s: Session, user_id: str, reason: str, action: str, response: dict[str, Any]
+    ) -> None:
+        if self.audit is not None:
+            entry = self.audit.entry(
+                reason,
+                resource="user",
+                action=action,
+                tenant_id=self.mapping.tenant_id,
+                user_id=user_id,
+                response=response,
+            )
+            self.store.record_change(s, entry)
 
     # ---- Users ---------------------------------------------------------------
 
@@ -96,6 +121,9 @@ class ScimDirectory:
                 s.add(row)
             row.deleted = False
             self._write_user(row, {"active": True, **data})
+            self._record_user(
+                s, user_id, "user_provisioned", "provision", {"active": row.active}
+            )
             self._commit(s, f"userName {user_name!r} is already taken")
             return self._user_out(row)
 
@@ -172,14 +200,25 @@ class ScimDirectory:
             row.active = False
             row.user_name_key = None  # free for someone else
             row.attributes = {}
-            own_groups = select(orm.Group.id).where(
-                orm.Group.identity_mapping_id == self.mapping.id
-            )
-            s.execute(
-                delete(orm.group_members).where(
-                    orm.group_members.c.user_id == row.user_id,
-                    orm.group_members.c.group_id.in_(own_groups),
+            members = orm.group_members
+            groups = s.scalars(
+                select(orm.Group)
+                .join(members, members.c.group_id == orm.Group.id)
+                .where(
+                    members.c.user_id == row.user_id,
+                    orm.Group.identity_mapping_id == self.mapping.id,
                 )
+            ).all()
+            s.execute(
+                delete(members).where(
+                    members.c.user_id == row.user_id,
+                    members.c.group_id.in_([g.id for g in groups]),
+                )
+            )
+            for group in groups:
+                self.store.record_members(s, self.audit, group, removed=[row.user_id])
+            self._record_user(
+                s, row.user_id, "user_deprovisioned", "deprovision", {"active": False}
             )
             s.commit()
 
@@ -206,7 +245,21 @@ class ScimDirectory:
             )
         if not isinstance(data.get("active"), bool):
             raise ScimError(400, "active cannot be removed", "invalidValue")
+        before = self._user_attributes(row)
         self._write_user(row, data)
+        after = self._user_attributes(row)
+        changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        if changed:
+            reason, action = "user_updated", "update"
+            if "active" in changed:
+                reason, action = (
+                    ("user_activated", "activate")
+                    if row.active
+                    else ("user_deactivated", "deactivate")
+                )
+            self._record_user(
+                s, row.user_id, reason, action, {"active": row.active, "changed": changed}
+            )
         self._commit(s, f"userName {user_name!r} is already taken")
         return self._user_out(row)
 
@@ -258,12 +311,16 @@ class ScimDirectory:
                 )
                 if row is not None and row.source != GROUP_SOURCE_LOCAL:
                     raise _conflict(f"a group with externalId {external_id!r} already exists")
-            if row is None:
+            if row is not None:
+                change = ("group_taken_over", "take_over")
+                current = self._member_ids(s, [row.id])[row.id]
+            else:
+                change, current = ("group_created", "create"), set()
                 row = orm.Group(id=str(uuid.uuid4()), tenant_id=self.mapping.tenant_id)
                 s.add(row)
             row.source = GROUP_SOURCE_SCIM
             row.identity_mapping_id = self.mapping.id
-            return self._write_group(s, row, data, current=None)
+            return self._write_group(s, row, data, current, change)
 
     def get_group(self, group_id: str, *, members: bool = True) -> dict[str, Any]:
         with self.store.session() as s:
@@ -331,7 +388,7 @@ class ScimDirectory:
     def delete_group(self, group_id: str) -> None:
         with self.store.session() as s:
             row_id = self._group(s, group_id).id
-        self.store.delete_group(row_id)
+        self.store.delete_group(row_id, audit=self.audit)
 
     def _group(self, s: Session, group_id: str, *, lock: bool = False) -> orm.Group:
         key = _uuid_or_none(group_id)
@@ -351,18 +408,21 @@ class ScimDirectory:
         return out
 
     def _write_group(
-        self, s: Session, row: orm.Group, data: dict[str, Any], current: set[str] | None
+        self,
+        s: Session,
+        row: orm.Group,
+        data: dict[str, Any],
+        current: set[str],
+        change: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Write name, external id and members; ``current`` is ``None`` for a
-        group that is new to this IdP."""
+        """Write name, external id and members. ``change`` is the audit reason
+        and action when the group is new to this IdP."""
+        before = self.store.group_identity(row)
         row.display_name = required_string(data, "displayName")
         row.external_id = data.get("externalId") or None
         row.updated_at = datetime.now(UTC)  # also when only members change
         self._flush(s, f"externalId {row.external_id!r} is already taken")
         members = orm.group_members
-        if current is None:
-            s.execute(delete(members).where(members.c.group_id == row.id))
-            current = set()
         wanted = {str(m.get("value") or "").lower() for m in data.get("members") or []}
         self._check_members(s, wanted - current)
         for ids in _chunks(current - wanted):
@@ -371,6 +431,15 @@ class ScimDirectory:
             )
         for ids in _chunks(wanted - current):
             s.execute(members.insert(), [{"group_id": row.id, "user_id": i} for i in ids])
+        if change is not None:
+            self.store.record_group_change(s, self.audit, row, *change)
+        elif self.store.group_identity(row) != before:
+            self.store.record_group_change(
+                s, self.audit, row, "group_updated", "update", response={"previous": before}
+            )
+        self.store.record_members(
+            s, self.audit, row, added=sorted(wanted - current), removed=sorted(current - wanted)
+        )
         s.commit()
         return self._group_out(row, wanted)
 

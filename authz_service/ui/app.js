@@ -1490,22 +1490,24 @@ PAGES.audit = async () => {
   if (f.decision) params.set("decision", f.decision);
   if (f.tenantOnly && state.tenantId) params.set("tenant_id", state.tenantId);
   const [rows] = await Promise.all([api(`/v1/audit?${params}`), fetchUsers().catch(() => []), fetchAgents().catch(() => [])]);
-  const seg = el("div", { class: "segmented" }, [["", "All"], ["deny", "Denied"], ["allow", "Allowed"]].map(([v, label]) =>
+  const seg = el("div", { class: "segmented" }, [["", "All"], ["deny", "Denied"], ["allow", "Allowed"], ["admin", "Changes"]].map(([v, label]) =>
     el("button", { type: "button", class: f.decision === v ? "on" : "", onclick: () => { f.decision = v; render(); } }, label)));
   const scope = el("label", { class: "check" }, el("input", { type: "checkbox", checked: f.tenantOnly,
     onchange: (e) => { f.tenantOnly = e.target.checked; render(); } }), "Selected tenant only");
   return el("div", {},
-    pageHeader("Audit log", "Every deny is recorded. Allows are recorded when AUTHZ_AUDIT_ALL=true.",
+    pageHeader("Audit log", "Every deny is recorded, and every change to groups and provisioned users. Allows are recorded when AUTHZ_AUDIT_ALL=true.",
       btn("Refresh", { iconName: "refresh", onClick: render })),
     card({
       toolbar: el("div", { class: "toolbar" }, seg, scope),
       body: table([
-        { label: "Decision", render: (r) => badge(r.decision === "allow" ? "Allowed" : "Denied", r.decision === "allow" ? "green" : "red", { dot: true }) },
-        { label: "Permission", render: (r) => el("code", { class: "code-inline" }, `${r.resource}.${r.action}`) },
+        { label: "Decision", render: (r) => badge(...({ allow: ["Allowed", "green"], admin: ["Change", "indigo"] }[r.decision] || ["Denied", "red"]), { dot: true }) },
+        { label: "Permission / action", render: (r) => el("code", { class: "code-inline" }, `${r.resource}.${r.action}`) },
         { label: "Reason", render: (r) => r.reason ? badge(r.reason) : "—" },
         { label: "Subject", render: (r) => el("div", {},
           el("div", { class: "cell-main" }, r.agent_id ? agentLabel(r.agent_id) : userLabel(r.user_id)),
           r.agent_id && el("div", { class: "cell-sub" }, `agent for ${userLabel(r.user_id)}`),
+          r.request?.group_id && el("div", { class: "cell-sub" }, `group ${r.request.display_name}`),
+          r.request?.actor && el("div", { class: "cell-sub" }, `by ${r.request.actor}`),
           r.request?.delegation_id && el("div", { class: "cell-sub" }, `via delegation ${r.request.delegation_id.slice(0, 8)}…`)) },
         { label: "When", shrink: true, render: (r) => timeCell(r.created_at) },
       ], rows, emptyState("list", "No entries", "Nothing matches these filters yet.")),

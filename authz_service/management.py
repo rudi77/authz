@@ -19,12 +19,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 
 from authz_service.config import Settings, get_settings
-from authz_service.dependencies import get_store, require_admin
+from authz_service.dependencies import get_store, require_admin, require_caller
 from authz_service.references import find_application, require_application
 from authzkit.agents.models import Agent
+from authzkit.audit.logger import ChangeAudit
 from authzkit.rbac.models import Role
 from authzkit.security.api_keys import ApiKeyRecord
 from authzkit.security.principal import Principal, SessionPrincipal
@@ -45,6 +46,23 @@ def caller_label(principal: Principal, settings: Settings) -> str:
     if principal.client_id and settings.oauth_issuer and principal.issuer == settings.oauth_issuer:
         return f"client:{principal.client_id}"
     return f"token:{principal.issuer}#{principal.client_id or principal.subject}"
+
+
+def change_audit(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_caller)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ChangeAudit:
+    """The caller, to be recorded with the changes of this request."""
+    request_id = getattr(request.state, "request_id", None)
+    # The header is the client's; a long one must not make the change fail.
+    return ChangeAudit(
+        actor=caller_label(principal, settings),
+        request_id=request_id[:64] if request_id else None,
+    )
+
+
+Audit = Annotated[ChangeAudit, Depends(change_audit)]
 
 
 def managed_externally(managed_by: str, status_code: int) -> HTTPException:

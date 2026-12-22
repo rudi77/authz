@@ -109,7 +109,8 @@ unavailable in CI sandbox; tests run when PyJWT is installed). Update the
 |---|---|---|
 | ✅ | ~~**SCIM provisioning endpoint**~~ | Landed with tenant groups — see `docs/scim.md`. |
 | 🟧 | **SCIM against real IdPs** | Tests use the request shapes of Entra ID and Okta; a run of Microsoft's SCIM validator and Okta's test suite against a deployment is open. |
-| 🟨 | **Groups + SCIM follow-ups** | Admin UI, `groups` in `PUT …/state`, Go / TypeScript / C# SDKs, audit entries for provisioning changes. |
+| 🟨 | **Groups + SCIM follow-ups** | Admin UI, `groups` in `PUT …/state`, Go / TypeScript / C# SDKs. |
+| 🟨 | **Audit the other management changes** | Groups, SCIM and `managed_by` are audited; memberships, role permissions, masks, API keys and `PUT …/state` are not. |
 | 🟧 | **Bulk membership operations** | `POST /v1/tenants/{tid}/memberships:batch`. |
 | ✅ | ~~**JWT validation as first-class middleware**~~ | Landed — see "Recently closed (2026-05 OAuth 2.0 rollout)". |
 | 🟨 | **Token introspection endpoint** | RFC 7662 — apps without JWT verification can ask the service to verify. Bumped from 🟨 to "follow-up" — see roadmap section. |

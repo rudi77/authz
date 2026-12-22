@@ -82,6 +82,9 @@ roles, for example in the `authz bootstrap` spec. When the IdP provisions a
 group with that `externalId`, it takes over the prepared one, **including its
 roles**. The IdP's members replace the local ones.
 
+Every change the IdP makes is in the
+[audit log](operations.md#changes-to-groups-and-provisioned-users).
+
 ## Supported
 
 | | |

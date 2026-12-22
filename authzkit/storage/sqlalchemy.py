@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from authzkit.agents.models import AGENT_STATUS_DISABLED
 from authzkit.agents.models import Agent as AgentModel
-from authzkit.audit.logger import AuditEntry
+from authzkit.audit.logger import AuditEntry, ChangeAudit
 from authzkit.provisioning import (
     DESIRED_STATUSES,
     STATUS_ACTIVE,
@@ -630,7 +630,12 @@ class SqlAlchemyStore:
     # ---- Groups --------------------------------------------------------------
 
     def create_group(
-        self, *, tenant_id: str, display_name: str, external_id: str | None = None
+        self,
+        *,
+        tenant_id: str,
+        display_name: str,
+        external_id: str | None = None,
+        audit: ChangeAudit | None = None,
     ) -> GroupModel:
         with self.session() as s:
             row = orm.Group(
@@ -641,6 +646,7 @@ class SqlAlchemyStore:
                 source=GROUP_SOURCE_LOCAL,
             )
             s.add(row)
+            self.record_group_change(s, audit, row, "group_created", "create")
             s.commit()
             return self._to_group(row)
 
@@ -677,26 +683,68 @@ class SqlAlchemyStore:
             return [self._to_group(r) for r in rows]
 
     def update_group(
-        self, group_id: str, *, display_name: str, external_id: str | None
+        self,
+        group_id: str,
+        *,
+        display_name: str,
+        external_id: str | None,
+        audit: ChangeAudit | None = None,
     ) -> GroupModel | None:
         with self.session() as s:
             row = s.get(orm.Group, group_id)
             if row is None:
                 return None
+            before = self.group_identity(row)
             row.display_name = display_name
             row.external_id = external_id
+            if self.group_identity(row) != before:
+                self.record_group_change(
+                    s, audit, row, "group_updated", "update", response={"previous": before}
+                )
             s.commit()
             return self._to_group(row)
 
-    def delete_group(self, group_id: str) -> None:
+    def delete_group(self, group_id: str, *, audit: ChangeAudit | None = None) -> None:
         with self.session() as s:
+            row = s.get(orm.Group, group_id)
+            if row is None:
+                return
+            if audit is not None:
+                roles = s.scalars(
+                    select(orm.Role)
+                    .join(orm.group_roles, orm.group_roles.c.role_id == orm.Role.id)
+                    .where(orm.group_roles.c.group_id == group_id)
+                    .order_by(orm.Role.name)
+                ).all()
+                members: list[str] = list(
+                    s.scalars(
+                        select(orm.group_members.c.user_id).where(
+                            orm.group_members.c.group_id == group_id
+                        )
+                    ).all()
+                )
+                self.record_members(s, audit, row, removed=members)
+                self.record_group_change(
+                    s,
+                    audit,
+                    row,
+                    "group_deleted",
+                    "delete",
+                    response={
+                        "roles": [
+                            {"application_id": r.application_id, "name": r.name} for r in roles
+                        ]
+                    },
+                )
             # Links explicitly: SQLite doesn't enforce the ON DELETE CASCADE.
             for table in (orm.group_members, orm.group_roles):
                 s.execute(delete(table).where(table.c.group_id == group_id))
             s.execute(delete(orm.Group).where(orm.Group.id == group_id))
             s.commit()
 
-    def add_group_member(self, group_id: str, user_id: str) -> None:
+    def add_group_member(
+        self, group_id: str, user_id: str, *, audit: ChangeAudit | None = None
+    ) -> None:
         """Idempotent, also when two callers add the same user at once."""
         members = orm.group_members
         is_member = select(members.c.user_id).where(
@@ -707,20 +755,26 @@ class SqlAlchemyStore:
                 return
             try:
                 s.execute(members.insert().values(group_id=group_id, user_id=user_id))
+                self.record_members(s, audit, s.get(orm.Group, group_id), added=[user_id])
                 s.commit()
             except IntegrityError:
                 s.rollback()
                 if s.scalar(is_member) is None:
                     raise
 
-    def remove_group_member(self, group_id: str, user_id: str) -> None:
+    def remove_group_member(
+        self, group_id: str, user_id: str, *, audit: ChangeAudit | None = None
+    ) -> None:
         members = orm.group_members
         with self.session() as s:
-            s.execute(
-                delete(members).where(
-                    members.c.group_id == group_id, members.c.user_id == user_id
-                )
+            removed: list[str] = list(
+                s.scalars(
+                    delete(members)
+                    .where(members.c.group_id == group_id, members.c.user_id == user_id)
+                    .returning(members.c.user_id)
+                ).all()
             )
+            self.record_members(s, audit, s.get(orm.Group, group_id), removed=removed)
             s.commit()
 
     def list_group_members(
@@ -748,7 +802,12 @@ class SqlAlchemyStore:
             return [self._to_role(r) for r in rows]
 
     def set_group_roles(
-        self, group_id: str, *, application_id: str | None, role_names: set[str]
+        self,
+        group_id: str,
+        *,
+        application_id: str | None,
+        role_names: set[str],
+        audit: ChangeAudit | None = None,
     ) -> None:
         """Replace the group's roles of one application (``None``: platform
         roles); its roles in other applications stay.
@@ -763,9 +822,9 @@ class SqlAlchemyStore:
                 s, tenant_id=group.tenant_id, application_id=application_id, names=role_names
             )
             UnknownNamesError.check("role", role_names, rows)
-            current = set(
-                s.scalars(
-                    select(orm.Role.id)
+            current = dict(
+                s.execute(
+                    select(orm.Role.id, orm.Role.name)
                     .join(orm.group_roles, orm.group_roles.c.role_id == orm.Role.id)
                     .where(
                         orm.group_roles.c.group_id == group_id,
@@ -775,10 +834,85 @@ class SqlAlchemyStore:
                     )
                 ).all()
             )
-            self._replace_links(
-                s, orm.group_roles, "group_id", group_id, {r.id for r in rows.values()}, current
+            changed = self._replace_links(
+                s,
+                orm.group_roles,
+                "group_id",
+                group_id,
+                {r.id for r in rows.values()},
+                set(current),
             )
+            if changed:
+                self.record_group_change(
+                    s,
+                    audit,
+                    group,
+                    "group_roles_changed",
+                    "set_roles",
+                    application_id=application_id,
+                    response={"previous": sorted(current.values()), "roles": sorted(rows)},
+                )
             s.commit()
+
+    @staticmethod
+    def group_identity(row: orm.Group) -> dict[str, Any]:
+        return {"display_name": row.display_name, "external_id": row.external_id}
+
+    def record_group_change(
+        self,
+        s: Session,
+        audit: ChangeAudit | None,
+        row: orm.Group,
+        reason: str,
+        action: str,
+        *,
+        application_id: str | None = None,
+        response: dict[str, Any] | None = None,
+    ) -> None:
+        """Audit a change of the group itself in the caller's transaction."""
+        if audit is None:
+            return
+        entry = audit.entry(
+            reason,
+            resource="group",
+            action=action,
+            tenant_id=row.tenant_id,
+            application_id=application_id,
+            request={"group_id": row.id, **self.group_identity(row)},
+            response=response,
+        )
+        s.add(self._audit_row(entry))
+
+    def record_members(
+        self,
+        s: Session,
+        audit: ChangeAudit | None,
+        row: orm.Group | None,
+        *,
+        added: Iterable[str] = (),
+        removed: Iterable[str] = (),
+    ) -> None:
+        """Audit membership changes in the caller's transaction, one entry per
+        user: "when did they get or lose access" is asked per user."""
+        if audit is None or row is None:
+            return
+        for user_ids, reason, action in (
+            (removed, "group_member_removed", "remove_member"),
+            (added, "group_member_added", "add_member"),
+        ):
+            s.add_all(
+                self._audit_row(
+                    audit.entry(
+                        reason,
+                        resource="group",
+                        action=action,
+                        tenant_id=row.tenant_id,
+                        user_id=user_id,
+                        request={"group_id": row.id, "display_name": row.display_name},
+                    )
+                )
+                for user_id in user_ids
+            )
 
     @staticmethod
     def _group_role_links(tenant_id: str, application_id: str, user_id: str) -> Select:
@@ -1831,21 +1965,28 @@ class SqlAlchemyStore:
 
     # ---- Audit ---------------------------------------------------------------
 
+    @staticmethod
+    def _audit_row(entry: AuditEntry, *, request_id: str | None = None) -> orm.AuditLog:
+        return orm.AuditLog(
+            id=str(uuid.uuid4()),
+            tenant_id=entry.tenant_id,
+            application_id=entry.application_id,
+            user_id=entry.user_id,
+            agent_id=entry.agent_id,
+            decision=entry.decision,
+            resource=entry.resource,
+            action=entry.action,
+            reason=entry.reason,
+            request=entry.request,
+            response=entry.response,
+            request_id=request_id or entry.request_id,
+        )
+
     def write_audit(self, entry: AuditEntry, *, request_id: str | None = None) -> None:
         with self.session() as s:
-            row = orm.AuditLog(
-                id=str(uuid.uuid4()),
-                tenant_id=entry.tenant_id,
-                application_id=entry.application_id,
-                user_id=entry.user_id,
-                agent_id=entry.agent_id,
-                decision=entry.decision,
-                resource=entry.resource,
-                action=entry.action,
-                reason=entry.reason,
-                request=entry.request,
-                response=entry.response,
-                request_id=request_id or entry.request_id,
-            )
-            s.add(row)
+            s.add(self._audit_row(entry, request_id=request_id))
             s.commit()
+
+    def record_change(self, s: Session, entry: AuditEntry) -> None:
+        """Add an audit entry to the caller's transaction."""
+        s.add(self._audit_row(entry))

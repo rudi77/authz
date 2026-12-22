@@ -108,6 +108,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: Callable[..., Any]):
         request_id = request.headers.get("X-Request-Id") or _new_request_id()
+        request.state.request_id = request_id  # for audit entries
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(
             request_id=request_id,

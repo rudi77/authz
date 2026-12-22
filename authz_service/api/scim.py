@@ -8,6 +8,7 @@ caller needs the scope ``scim:<tenant id>`` (or ``admin``).
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
+from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
@@ -16,6 +17,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
 from authz_service.dependencies import get_store, require_caller
+from authz_service.management import Audit
 from authzkit.scim import protocol
 from authzkit.scim.directory import ScimDirectory
 from authzkit.scim.protocol import ScimError
@@ -67,6 +69,7 @@ def scim_directory(
     mapping_id: str,
     principal: Annotated[Principal, Depends(require_caller)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
+    audit: Audit,
 ) -> ScimDirectory:
     mapping = store.get_tenant_identity_mapping(mapping_id)
     pin = principal_tenant_id(principal)
@@ -74,7 +77,11 @@ def scim_directory(
         SCOPE_ADMIN in principal.scopes or scim_scope(mapping.tenant_id) in principal.scopes
     )
     if allowed and mapping is not None and pin in (None, mapping.tenant_id):
-        return ScimDirectory(store, mapping)
+        return ScimDirectory(
+            store,
+            mapping,
+            audit=replace(audit, details={"source": "scim", "mapping_id": mapping.id}),
+        )
     if mapping is None and pin is None and SCOPE_ADMIN in principal.scopes:
         raise ScimError(404, "unknown tenant identity mapping")
     # The same answer for a foreign and an unknown mapping: no probing.

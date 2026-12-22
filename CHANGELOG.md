@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — Audit of access changes
+
+### New
+
+- Changes to groups (admin API and SCIM) and to SCIM users are written to the
+  audit log with `decision: "admin"`, in the same transaction as the change.
+  See `docs/operations.md`.
+- `GET /v1/audit?user_id=…`.
+
+### Fixed
+
+- The admin UI showed management entries in the audit log as "Denied".
+
 ## Unreleased — SCIM 2.0 provisioning
 
 ### New

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
 from authz_service.dependencies import get_authorization_engine, get_store, require_admin
-from authz_service.management import Guard
+from authz_service.management import Audit, Guard
 from authz_service.middleware import paginate_params
 from authz_service.references import require_application, require_tenant
 from authzkit.rbac.checker import SUBJECT_USER, AuthorizationEngine, Subject
@@ -129,7 +129,7 @@ def _require_user(store: SqlAlchemyStore, user_id: UUID) -> str:
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_admin)],
 )
-def create_group(tenant_id: str, body: GroupIn, store: Store) -> GroupOut:
+def create_group(tenant_id: str, body: GroupIn, store: Store, audit: Audit) -> GroupOut:
     tenant = require_tenant(store, tenant_id)
     try:
         return _out(
@@ -137,6 +137,7 @@ def create_group(tenant_id: str, body: GroupIn, store: Store) -> GroupOut:
                 tenant_id=tenant.id,
                 display_name=body.display_name,
                 external_id=body.external_id,
+                audit=audit,
             )
         )
     except IntegrityError as exc:
@@ -179,7 +180,9 @@ def get_group(group: ExistingGroup) -> GroupOut:
 @router.patch(
     "/groups/{group_id}", response_model=GroupOut, dependencies=[Depends(require_admin)]
 )
-def update_group(body: GroupPatch, group: LocalGroup, store: Store) -> GroupOut:
+def update_group(
+    body: GroupPatch, group: LocalGroup, store: Store, audit: Audit
+) -> GroupOut:
     try:
         updated = store.update_group(
             group.id,
@@ -187,6 +190,7 @@ def update_group(body: GroupPatch, group: LocalGroup, store: Store) -> GroupOut:
             external_id=body.external_id
             if "external_id" in body.model_fields_set
             else group.external_id,
+            audit=audit,
         )
     except IntegrityError as exc:
         raise _external_id_taken() from exc
@@ -198,8 +202,8 @@ def update_group(body: GroupPatch, group: LocalGroup, store: Store) -> GroupOut:
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_admin)],
 )
-def delete_group(group: ExistingGroup, store: Store) -> Response:
-    store.delete_group(group.id)
+def delete_group(group: ExistingGroup, store: Store, audit: Audit) -> Response:
+    store.delete_group(group.id, audit=audit)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -223,9 +227,11 @@ def list_group_members(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_admin)],
 )
-def add_group_member(user_id: UUID, group: LocalGroup, store: Store) -> Response:
+def add_group_member(
+    user_id: UUID, group: LocalGroup, store: Store, audit: Audit
+) -> Response:
     """Idempotent."""
-    store.add_group_member(group.id, _require_user(store, user_id))
+    store.add_group_member(group.id, _require_user(store, user_id), audit=audit)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -234,9 +240,11 @@ def add_group_member(user_id: UUID, group: LocalGroup, store: Store) -> Response
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_admin)],
 )
-def remove_group_member(user_id: UUID, group: LocalGroup, store: Store) -> Response:
+def remove_group_member(
+    user_id: UUID, group: LocalGroup, store: Store, audit: Audit
+) -> Response:
     """Idempotent."""
-    store.remove_group_member(group.id, str(user_id))
+    store.remove_group_member(group.id, str(user_id), audit=audit)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -269,13 +277,17 @@ def set_group_roles(
     app: Annotated[Application | None, Depends(_roles_application)],
     group: ExistingGroup,
     store: Store,
+    audit: Audit,
 ) -> list[GroupRoleOut]:
     """Replace the group's roles in one application; others stay.
 
     Returns the group's roles in all applications.
     """
     store.set_group_roles(
-        group.id, application_id=app.id if app else None, role_names=set(body.roles)
+        group.id,
+        application_id=app.id if app else None,
+        role_names=set(body.roles),
+        audit=audit,
     )
     return _group_roles(store, group.id)
 

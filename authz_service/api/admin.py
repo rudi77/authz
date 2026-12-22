@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -153,11 +154,13 @@ def list_audit(
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
     tenant_id: str | None = None,
     decision: str | None = None,
+    user_id: UUID | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> list[AuditOut]:
-    """Newest-first audit entries. Denies are always recorded; allows only
-    when ``AUTHZ_AUDIT_ALL=true``."""
+    """Newest-first audit entries. Denies and management changes
+    (``decision=admin``) are always recorded; allows only when
+    ``AUTHZ_AUDIT_ALL=true``."""
     offset, limit = paginate_params(page, page_size)
     stmt = select(orm.AuditLog).order_by(orm.AuditLog.created_at.desc())
     if tenant_id:
@@ -165,6 +168,8 @@ def list_audit(
         stmt = stmt.where(orm.AuditLog.tenant_id == tenant.id)
     if decision:
         stmt = stmt.where(orm.AuditLog.decision == decision)
+    if user_id:
+        stmt = stmt.where(orm.AuditLog.user_id == str(user_id))
     with store.session() as s:
         rows = s.scalars(stmt.offset(offset).limit(limit)).all()
         return [

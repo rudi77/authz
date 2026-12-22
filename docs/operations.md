@@ -40,7 +40,7 @@ AUTHZ_AUDIT_ALL=true
 
 Each row carries:
 
-- Decision (`allow` / `deny`) and reason code
+- Decision (`allow` / `deny`, or `admin` for a management change) and reason code
 - Tenant + application + user/agent ids
 - Resource + action
 - The full request and response envelopes
@@ -53,6 +53,38 @@ Use it for:
 - **Compliance**: "show me every action that touched contract X"
 - **Debugging**: "why did this deny? — read the reason code, then
   inspect the request envelope"
+
+### Changes to groups and provisioned users
+
+Every change through the admin API or [SCIM](scim.md) leaves an entry with
+`decision: "admin"`, written in the same transaction as the change. Requests
+that change nothing leave none.
+
+| `resource.action` | Reason |
+|---|---|
+| `group.create` / `.update` / `.delete` | `group_created`, `group_updated`, `group_deleted` |
+| `group.take_over` | `group_taken_over` — the IdP took over a prepared local group |
+| `group.add_member` / `.remove_member` | `group_member_added`, `group_member_removed` — one entry per user, also when the group or the user is deleted |
+| `group.set_roles` | `group_roles_changed`, with the roles before and after |
+| `user.provision` / `.update` / `.deprovision` | `user_provisioned`, `user_updated`, `user_deprovisioned` |
+| `user.activate` / `.deactivate` | `user_activated`, `user_deactivated` |
+
+`request.actor` is who did it (`apikey:<id>`, `client:<id>`,
+`session:<subject>`); for SCIM, `request.source` is `scim` and
+`request.mapping_id` names the connection. Entries contain user ids and the
+names of changed attributes, but no user names or e-mail addresses. Group
+names are included.
+
+When did this user get or lose access?
+
+```bash
+curl -H "X-API-Key: $KEY" \
+  "http://localhost:8080/v1/audit?decision=admin&user_id=$USER_ID"
+```
+
+A first sync of a large directory writes one entry per user and per group
+member. Memberships, role permissions, tenant masks and API keys are not
+audited yet.
 
 ### Retention
 
