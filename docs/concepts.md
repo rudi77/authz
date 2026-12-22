@@ -153,8 +153,8 @@ because they dominate volume; flip `AUTHZ_AUDIT_ALL=true` to log them
 too. Retention is enforced by a background pruning worker controlled
 by `AUTHZ_AUDIT_RETENTION_DAYS`.
 
-Changes to groups and to users provisioned over SCIM are always written
-too, with `decision: "admin"`.
+Changes to memberships, role permissions, groups and users provisioned
+over SCIM are always written too, with `decision: "admin"`.
 
 The audit row carries: tenant id, application id, user/agent id,
 resource, action, decision, reason, and the request envelope. Use it

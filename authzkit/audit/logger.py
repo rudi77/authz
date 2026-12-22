@@ -31,7 +31,7 @@ class ChangeAudit:
     """Who is changing access data. Passed to a write, it is recorded in the
     same transaction as the change: neither exists without the other.
 
-    Entries name ids, group and role names, and which user attributes changed,
+    Entries name ids, group, role and permission names, and which user attributes changed,
     but no user names or e-mail addresses: they outlive the user.
     """
 
@@ -45,9 +45,10 @@ class ChangeAudit:
         *,
         resource: str,
         action: str,
-        tenant_id: str,
+        tenant_id: str | None,
         application_id: str | None = None,
         user_id: str | None = None,
+        agent_id: str | None = None,
         request: dict[str, Any] | None = None,
         response: dict[str, Any] | None = None,
     ) -> AuditEntry:
@@ -59,6 +60,7 @@ class ChangeAudit:
             tenant_id=tenant_id,
             application_id=application_id,
             user_id=user_id,
+            agent_id=agent_id,
             request={"actor": self.actor, **self.details, **(request or {})},
             response=response or {},
             request_id=self.request_id,

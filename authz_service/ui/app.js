@@ -1495,7 +1495,7 @@ PAGES.audit = async () => {
   const scope = el("label", { class: "check" }, el("input", { type: "checkbox", checked: f.tenantOnly,
     onchange: (e) => { f.tenantOnly = e.target.checked; render(); } }), "Selected tenant only");
   return el("div", {},
-    pageHeader("Audit log", "Every deny is recorded, and every change to groups and provisioned users. Allows are recorded when AUTHZ_AUDIT_ALL=true.",
+    pageHeader("Audit log", "Every deny is recorded, and every change to memberships, role permissions, groups and provisioned users. Allows are recorded when AUTHZ_AUDIT_ALL=true.",
       btn("Refresh", { iconName: "refresh", onClick: render })),
     card({
       toolbar: el("div", { class: "toolbar" }, seg, scope),
@@ -1507,6 +1507,7 @@ PAGES.audit = async () => {
           el("div", { class: "cell-main" }, r.agent_id ? agentLabel(r.agent_id) : userLabel(r.user_id)),
           r.agent_id && el("div", { class: "cell-sub" }, `agent for ${userLabel(r.user_id)}`),
           r.request?.group_id && el("div", { class: "cell-sub" }, `group ${r.request.display_name}`),
+          r.request?.role && el("div", { class: "cell-sub" }, `role ${r.request.role}`),
           r.request?.actor && el("div", { class: "cell-sub" }, `by ${r.request.actor}`),
           r.request?.delegation_id && el("div", { class: "cell-sub" }, `via delegation ${r.request.delegation_id.slice(0, 8)}…`)) },
         { label: "When", shrink: true, render: (r) => timeCell(r.created_at) },

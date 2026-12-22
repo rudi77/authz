@@ -4,13 +4,14 @@
 
 ### New
 
-- Changes to groups (admin API and SCIM) and to SCIM users are written to the
+- Changes to memberships, role permissions, groups and SCIM users are written to the
   audit log with `decision: "admin"`, in the same transaction as the change.
   See `docs/operations.md`.
 - `GET /v1/audit?user_id=…`.
 
 ### Fixed
 
+- `PATCH /v1/memberships/{id}` writes status and roles in one transaction.
 - The admin UI showed management entries in the audit log as "Denied".
 
 ## Unreleased — SCIM 2.0 provisioning

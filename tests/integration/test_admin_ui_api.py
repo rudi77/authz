@@ -157,7 +157,7 @@ def test_permission_mask_round_trip_and_enforced(client: TestClient):
     assert audit[0]["reason"] == "tenant_feature_disabled"
     assert audit[0]["user_id"] == user["id"]
     by_tenant = client.get("/v1/audit", params={"tenant_id": "acme"}, headers=HEADERS).json()
-    assert len(by_tenant) == 1
+    assert [a["reason"] for a in by_tenant] == ["tenant_feature_disabled", "membership_created"]
 
 
 def test_feature_flags_listed(client: TestClient):

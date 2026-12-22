@@ -1,4 +1,4 @@
-"""Changes to groups and provisioned users leave audit entries."""
+"""Changes to access leave audit entries."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ def env(temp_db_url) -> Env:
 
 
 def _entries(env, **params) -> list[dict]:
-    """Oldest first."""
+    """Of the tenant unless filtered otherwise; oldest first."""
+    params = params or {"tenant_id": env.tenant}
     r = env.client.get(
         "/v1/audit", params={"decision": "admin", "page_size": 500, **params}, headers=ADMIN
     )
@@ -151,3 +152,172 @@ def test_request_id_is_recorded_and_cut_to_the_column(env):
     )
     assert r.status_code == 201
     assert _entries(env)[-1]["request_id"] == "r" * 64
+
+
+def _member(env, subject: str, **body) -> tuple[str, str]:
+    """(user id, membership id)"""
+    uid = _account(env, subject)
+    body = {"user_id": uid, "application_id": env.app, **body}
+    return uid, env.admin("POST", f"/v1/tenants/{env.tenant}/memberships", body)["id"]
+
+
+def test_membership_history(env):
+    uid, mid = _member(env, "s", roles=["reader", "unknown"])
+    for _ in range(2):  # the repetition changes nothing
+        env.admin("PATCH", f"/v1/memberships/{mid}", {"status": "suspended", "roles": []})
+    entries = _entries(env, user_id=uid)
+    assert [(e["reason"], f"{e['resource']}.{e['action']}") for e in entries] == [
+        ("membership_created", "membership.create"),
+        ("membership_updated", "membership.update"),
+    ]
+    for e in entries:
+        assert (e["tenant_id"], e["application_id"]) == (env.tenant, env.app)
+        assert e["request"] == {"actor": "apikey:env", "membership_id": mid}
+    # What was assigned, not what was asked for.
+    assert entries[0]["response"] == {"status": "active", "roles": ["reader"]}
+    assert entries[1]["response"] == {
+        "status": "suspended",
+        "roles": [],
+        "previous": {"status": "active", "roles": ["reader"]},
+    }
+
+
+def test_status_and_roles_can_be_patched_separately(env):
+    _, mid = _member(env, "s", roles=["reader"])
+    r = env.admin("PATCH", f"/v1/memberships/{mid}", {"status": "suspended"})
+    assert (r["status"], r["roles"]) == ("suspended", ["reader"])
+    r = env.admin("PATCH", f"/v1/memberships/{mid}", {"roles": []})
+    assert (r["status"], r["roles"]) == ("suspended", [])
+
+
+def test_accepted_invitation(env):
+    invitation = env.admin(
+        "POST",
+        f"/v1/tenants/{env.tenant}/invitations",
+        {"email": "ada@acme.test", "application_id": env.app, "roles": ["reader"]},
+    )
+    env.admin(
+        "POST",
+        f"/v1/invitations/{invitation['token']}/accept",
+        {"provider": "p", "issuer": "i", "subject": "s"},
+    )
+    (entry,) = _entries(env)
+    assert entry["reason"] == "membership_created"
+    assert entry["user_id"] == _account(env, "s")
+    assert entry["request"]["source"] == "invitation"
+    assert entry["request"]["invitation_id"] == invitation["id"]
+    assert invitation["token"] not in json.dumps(entry)
+
+
+def _role_entries(env, app: str) -> list[tuple]:
+    return [
+        (e["reason"], e["request"]["role"], e["response"]["added"], e["response"]["removed"])
+        for e in _entries(env, page=1)
+        if e["resource"] == "role" and e["application_id"] == app
+    ]
+
+
+def test_role_permissions(env):
+    role = env.admin("POST", f"/v1/applications/{env.app}/roles", {"name": "writer"})["id"]
+    env.admin("POST", f"/v1/applications/{env.app}/permissions", {"name": "docs.write"})
+    url = f"/v1/roles/{role}/permissions"
+    for names in (["docs.read"], ["docs.read"], ["docs.write"]):
+        env.admin("PUT", url, {"permissions": names})
+    r = env.client.put(url, json={"permissions": ["nope.nope"]}, headers=ADMIN)
+    assert r.status_code >= 400
+    assert [e for e in _role_entries(env, env.app) if e[1] == "writer"] == [
+        ("role_created", "writer", [], []),
+        ("role_permissions_changed", "writer", ["docs.read"], []),
+        ("role_permissions_changed", "writer", ["docs.write"], ["docs.read"]),
+    ]
+
+
+def _catalog(env, permissions: list[str], **roles: list[str]) -> str:
+    return env.admin(
+        "PUT",
+        "/v1/applications/dtm/catalog",
+        {
+            "name": "DTM",
+            "permissions": [{"name": p} for p in permissions],
+            "default_roles": [{"name": n, "permissions": p} for n, p in roles.items()],
+        },
+    )["application_id"]
+
+
+def test_catalog(env):
+    for _ in range(2):
+        app = _catalog(env, ["runs.read", "runs.start"], user=["runs.read", "runs.start"])
+    _catalog(env, ["runs.read"], user=["runs.read"])
+    _catalog(env, ["runs.read", "runs.start"], user=["runs.read"])
+    assert _role_entries(env, app) == [
+        ("role_created", "user", ["runs.read", "runs.start"], []),
+        ("role_permissions_changed", "user", [], ["runs.start"]),
+    ]
+    assert [
+        (e["reason"], e["response"])
+        for e in _entries(env, page=1)
+        if e["resource"] == "permission"
+    ] == [
+        ("permissions_deprecated", {"permissions": ["runs.start"]}),
+        ("permissions_restored", {"permissions": ["runs.start"]}),
+    ]
+
+
+def test_tenant_role_override(env):
+    app = _catalog(env, ["runs.read", "runs.start"], user=["runs.read"])
+    url = "/v1/applications/dtm/tenants/acme/roles/user"
+    env.admin("PUT", url, {"permissions": ["runs.start"]})
+    env.admin("PUT", url, {"permissions": []})
+    env.admin("DELETE", url)
+    env.admin("DELETE", url)  # nothing left to remove
+    assert _role_entries(env, app)[1:] == [
+        ("role_created", "user", ["runs.start"], []),
+        ("role_permissions_changed", "user", [], ["runs.start"]),
+        ("role_deleted", "user", [], []),
+    ]
+    assert _reasons(env) == ["role_created", "role_permissions_changed", "role_deleted"]
+
+
+def test_tenant_state(env):
+    _catalog(env, ["runs.read", "runs.start"], user=["runs.read"], lead=["runs.start"])
+
+    def put(members: dict[str, list[str]], agent_permissions: list[str]) -> None:
+        env.admin(
+            "PUT",
+            "/v1/applications/dtm/tenants/acme/state",
+            {
+                "name": "acme",
+                "members": [
+                    {"user_ref": {"provider": "p", "issuer": "i", "subject": s}, "roles": roles}
+                    for s, roles in members.items()
+                ],
+                "agents": [{"name": "bot", "permissions": agent_permissions}],
+            },
+        )
+
+    for _ in range(2):
+        put({"ada": ["user"], "bob": ["user"]}, ["runs.read"])
+    put({"ada": ["lead"]}, ["runs.start"])
+
+    ada, bob = _account(env, "ada"), _account(env, "bob")
+    assert [(e["reason"], e["response"]) for e in _entries(env, user_id=ada)] == [
+        ("membership_created", {"status": "active", "roles": ["user"]}),
+        (
+            "membership_updated",
+            {
+                "status": "active",
+                "roles": ["lead"],
+                "previous": {"status": "active", "roles": ["user"]},
+            },
+        ),
+    ]
+    assert [(e["reason"], e["response"]["status"]) for e in _entries(env, user_id=bob)] == [
+        ("membership_created", "active"),
+        ("membership_updated", "disabled"),
+    ]
+    agent_entries = [e for e in _entries(env) if e["resource"] == "role"]
+    assert [(e["reason"], e["response"]) for e in agent_entries] == [
+        ("role_permissions_changed", {"added": ["runs.read"], "removed": []}),
+        ("role_permissions_changed", {"added": ["runs.start"], "removed": ["runs.read"]}),
+    ]
+    assert all(e["agent_id"] for e in agent_entries)

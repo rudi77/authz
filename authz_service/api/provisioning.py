@@ -22,7 +22,7 @@ from authz_service.dependencies import (
     get_store,
     require_runtime,
 )
-from authz_service.management import Guard, catalog_application, manager_application
+from authz_service.management import Audit, Guard, catalog_application, manager_application
 from authz_service.references import require_application, require_bound_tenant, require_tenant
 from authzkit.provisioning import (
     CatalogPermission,
@@ -105,6 +105,7 @@ def put_catalog(
     body: CatalogIn,
     app: Annotated[Application | None, Depends(catalog_application)],
     guard: Guard,
+    audit: Audit,
 ) -> dict:
     try:
         result = guard.store.apply_application_catalog(
@@ -119,6 +120,7 @@ def put_catalog(
                 for r in body.default_roles
             ],
             managed_by=guard.caller,
+            audit=audit,
         )
     except ProvisioningError as exc:
         raise _invalid("invalid_catalog", exc) from exc
@@ -138,6 +140,7 @@ def put_tenant_state(
     body: TenantStateIn,
     app: Annotated[Application, Depends(manager_application)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
+    audit: Audit,
 ) -> dict:
     state = TenantState(
         name=body.name,
@@ -164,7 +167,7 @@ def put_tenant_state(
     )
     try:
         result = store.apply_tenant_state(
-            application_id=app.id, tenant_slug=tenant_slug, state=state
+            application_id=app.id, tenant_slug=tenant_slug, state=state, audit=audit
         )
     except ProvisioningError as exc:
         raise _invalid("invalid_state", exc) from exc
@@ -204,11 +207,16 @@ def put_tenant_role(
     body: TenantRolePermissionsIn,
     app: Annotated[Application, Depends(manager_application)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
+    audit: Audit,
 ) -> TenantRoleOut:
     tenant = require_tenant(store, tenant_slug)
     _default_role_or_404(store, app, name)
     store.set_tenant_role_override(
-        tenant_id=tenant.id, application_id=app.id, name=name, permissions=set(body.permissions)
+        tenant_id=tenant.id,
+        application_id=app.id,
+        name=name,
+        permissions=set(body.permissions),
+        audit=audit,
     )
     view = next(
         v
@@ -228,8 +236,11 @@ def delete_tenant_role(
     name: str,
     app: Annotated[Application, Depends(manager_application)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
+    audit: Audit,
 ) -> Response:
     tenant = require_tenant(store, tenant_slug)
     _default_role_or_404(store, app, name)
-    store.delete_tenant_role_override(tenant_id=tenant.id, application_id=app.id, name=name)
+    store.delete_tenant_role_override(
+        tenant_id=tenant.id, application_id=app.id, name=name, audit=audit
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
