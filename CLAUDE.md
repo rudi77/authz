@@ -53,7 +53,7 @@ This is a Policy Decision Point (PDP), not an authenticator and not a tool runti
 **Decision algorithm** (`AuthorizationEngine.authorize`, `bulk_authorize`, `effective_permissions`):
 
 1. Reject if tenant or application is inactive.
-2. Resolve the subject's permission set. For agents this is `user_perms ∩ agent_perms` — **an agent never gets more permission than the acting user**. Spec §2.5.
+2. Resolve the subject's permission set. For agents this is `user_perms ∩ agent_perms` — **an agent never gets more permission than the acting user**. Spec §2.5. User permissions are the union of role grants from active memberships and groups (`list_user_grants` in both stores); a non-active membership always beats groups.
 3. Apply tenant feature mask: `effective = subject_perms ∩ tenant_perms` (only when `tenant_perms` is non-empty; empty means "no mask"). Mismatches return `tenant_feature_disabled` to distinguish from `missing_permission`.
 4. Run ABAC conditions (`PolicyEngine.evaluate`) per request because they depend on resource attributes.
 

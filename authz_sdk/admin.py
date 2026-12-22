@@ -67,6 +67,30 @@ class Membership:
 
 
 @dataclass(frozen=True)
+class Group:
+    id: str
+    tenant_id: str
+    display_name: str
+    external_id: str | None
+    source: str
+
+
+@dataclass(frozen=True)
+class GroupMember:
+    user_id: str
+    display_name: str | None
+    email: str | None
+
+
+@dataclass(frozen=True)
+class GroupRole:
+    id: str
+    name: str
+    application_id: str | None
+    tenant_id: str | None
+
+
+@dataclass(frozen=True)
 class Agent:
     id: str
     tenant_id: str
@@ -317,6 +341,98 @@ class AuthzAdminClient:
             body["status"] = status
         data = self._request("PATCH", f"v1/memberships/{membership_id}", json=body)
         return Membership(**data)
+
+    # ---- Groups --------------------------------------------------------------
+
+    def create_group(
+        self, tenant_id: str, *, display_name: str, external_id: str | None = None
+    ) -> Group:
+        data = self._request(
+            "POST",
+            f"v1/tenants/{tenant_id}/groups",
+            json={"display_name": display_name, "external_id": external_id},
+        )
+        return Group(**data)
+
+    def list_groups(
+        self,
+        tenant_id: str,
+        *,
+        display_name: str | None = None,
+        external_id: str | None = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> list[Group]:
+        """Groups of a tenant; ``display_name`` / ``external_id`` match exactly."""
+        params: dict[str, Any] = {"page": page, "page_size": page_size}
+        if display_name is not None:
+            params["display_name"] = display_name
+        if external_id is not None:
+            params["external_id"] = external_id
+        rows = self._request("GET", f"v1/tenants/{tenant_id}/groups", params=params)
+        return [Group(**r) for r in rows]
+
+    def get_group(self, group_id: str) -> Group:
+        return Group(**self._request("GET", f"v1/groups/{group_id}"))
+
+    def update_group(
+        self,
+        group_id: str,
+        *,
+        display_name: str | None = None,
+        external_id: str | None = None,
+    ) -> Group:
+        """Change the given fields; ``None`` leaves a field as it is."""
+        body = {"display_name": display_name, "external_id": external_id}
+        data = self._request(
+            "PATCH",
+            f"v1/groups/{group_id}",
+            json={k: v for k, v in body.items() if v is not None},
+        )
+        return Group(**data)
+
+    def delete_group(self, group_id: str) -> None:
+        self._request("DELETE", f"v1/groups/{group_id}")
+
+    def list_group_members(
+        self, group_id: str, *, page: int = 1, page_size: int = 50
+    ) -> list[GroupMember]:
+        rows = self._request(
+            "GET",
+            f"v1/groups/{group_id}/members",
+            params={"page": page, "page_size": page_size},
+        )
+        return [GroupMember(**r) for r in rows]
+
+    def add_group_member(self, group_id: str, user_id: str) -> None:
+        self._request("PUT", f"v1/groups/{group_id}/members/{user_id}")
+
+    def remove_group_member(self, group_id: str, user_id: str) -> None:
+        self._request("DELETE", f"v1/groups/{group_id}/members/{user_id}")
+
+    def list_group_roles(self, group_id: str) -> list[GroupRole]:
+        rows = self._request("GET", f"v1/groups/{group_id}/roles")
+        return [GroupRole(**r) for r in rows]
+
+    def set_group_roles(
+        self, group_id: str, *, application_id: str | None, roles: list[str]
+    ) -> list[GroupRole]:
+        """Replace the group's roles in one application (``None``: platform
+        roles). Returns its roles in all applications."""
+        rows = self._request(
+            "PUT",
+            f"v1/groups/{group_id}/roles",
+            json={"application_id": application_id, "roles": roles},
+        )
+        return [GroupRole(**r) for r in rows]
+
+    def get_user_access(self, tenant_id: str, application_id: str, user_id: str) -> dict:
+        """Effective permissions plus ``grants``: each role and whether it
+        comes from a membership or a group."""
+        return self._request(
+            "GET",
+            f"v1/tenants/{tenant_id}/applications/{application_id}/users/{user_id}/access",
+        )
 
     # ---- Agents --------------------------------------------------------------
 

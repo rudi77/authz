@@ -179,6 +179,45 @@ membership_roles = Table(
 )
 
 
+class Group(Base):
+    __tablename__ = "groups"
+    id: Mapped[str] = mapped_column(UUIDType, primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        UUIDType, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Id at the IdP (SCIM ``externalId``). Names are not unique: IdPs allow duplicates.
+    external_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="local", server_default="local"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
+
+    __table_args__ = (UniqueConstraint("tenant_id", "external_id"),)
+
+
+group_members = Table(
+    "group_members",
+    Base.metadata,
+    Column("group_id", UUIDType, ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", UUIDType, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("created_at", DateTime(timezone=True), default=_now, nullable=False),
+    Index("ix_group_members_user_id", "user_id"),  # read on every user decision
+)
+
+
+group_roles = Table(
+    "group_roles",
+    Base.metadata,
+    Column("group_id", UUIDType, ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True),
+    Column("role_id", UUIDType, ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+    Column("created_at", DateTime(timezone=True), default=_now, nullable=False),
+)
+
+
 class Permission(Base):
     __tablename__ = "permissions"
     id: Mapped[str] = mapped_column(UUIDType, primary_key=True, default=_uuid)

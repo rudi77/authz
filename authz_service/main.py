@@ -25,6 +25,7 @@ from authz_service.api.applications import router as applications_router
 from authz_service.api.authorize import router as authorize_router
 from authz_service.api.context import router as context_router
 from authz_service.api.delegations import router as delegations_router
+from authz_service.api.groups import router as groups_router
 from authz_service.api.invitations import router as invitations_router
 from authz_service.api.oauth import admin_router as oauth_admin_router
 from authz_service.api.oauth import as_router as oauth_as_router
@@ -212,6 +213,7 @@ def create_app() -> FastAPI:
     app.include_router(applications_router)
     app.include_router(provisioning_router)
     app.include_router(memberships_router)
+    app.include_router(groups_router)
     app.include_router(roles_router)
     app.include_router(permissions_router)
     app.include_router(agents_router)

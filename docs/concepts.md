@@ -39,11 +39,14 @@ the same decision algorithm; the only difference is the call boundary.
 | **External Identity** | A `(provider, issuer, subject)` triple from an IdP, joined to a User. |
 | **Tenant Identity Mapping** | Maps an external IdP tenant id to an internal Tenant. Lets the PDP route claims-to-tenant without app code. |
 | **Membership** | The link that scopes a user to a tenant (and optionally to one application within that tenant). Carries the role list. |
+| **Group** | A tenant's set of users that carries roles. Its members get those roles without a membership of their own. |
 | **Agent** | An executable AI unit registered against `(tenant, application)`. Has its own role list. |
 
-Memberships are the atomic unit of access — no membership means no
-access. A user may have memberships in many tenants; each membership
-carries its own role list.
+Access comes from a membership or from a group that has a role in the
+application; with neither there is no access. A user may have
+memberships in many tenants; each carries its own role list. A
+membership that is not `active` always wins: it blocks the user no
+matter which groups they are in. See [RBAC → Groups](rbac.md#groups).
 
 ## RBAC primitives
 
@@ -83,7 +86,8 @@ The engine's `authorize()` runs:
 1. **Tenant active?** No → `tenant_not_active`.
 2. **Application active?** No → `application_not_active`.
 3. **Resolve subject permissions**:
-   - User: union of role permissions across active memberships.
+   - User: union of role permissions across active memberships and
+     groups.
    - Agent: `user_perms ∩ agent_perms`. **An agent never gets more
      permission than the acting user.** This is the safety property
      that makes the agent path tractable.
@@ -116,8 +120,8 @@ Every deny carries a stable reason string. The full set:
 | `tenant_not_active` | Tenant suspended/deleted |
 | `application_not_active` | Application disabled |
 | `invalid_subject` | Missing user_id / agent_id for the claimed subject type |
-| `no_active_membership` | User has no membership in this tenant + application |
-| `no_active_user_membership` | Agent path: the acting user has no active membership |
+| `no_active_membership` | User has neither an active membership nor a group role in this tenant + application, or a membership blocks them |
+| `no_active_user_membership` | Agent path: the same, for the acting user |
 | `agent_not_active` | Agent path: the agent itself is disabled or wrong tenant |
 | `missing_permission` | Subject's role set doesn't include the required permission |
 | `tenant_feature_disabled` | Subject has the permission but tenant mask blocks it |

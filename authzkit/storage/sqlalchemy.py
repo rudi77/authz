@@ -18,6 +18,7 @@ from sqlalchemy import (
     tuple_,
     update,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from authzkit.agents.models import AGENT_STATUS_DISABLED
@@ -41,11 +42,12 @@ from authzkit.provisioning import (
     agent_role_name,
 )
 from authzkit.rbac.checker import ResolvedReferences
+from authzkit.rbac.models import GRANT_SOURCE_GROUP, GRANT_SOURCE_MEMBERSHIP, RoleScope, UserGrant
 from authzkit.rbac.models import Permission as PermissionModel
 from authzkit.rbac.models import Role as RoleModel
-from authzkit.rbac.models import RoleScope
 from authzkit.storage import orm
 from authzkit.tenancy.models import (
+    GROUP_SOURCE_LOCAL,
     MEMBERSHIP_STATUS_ACTIVE,
     MEMBERSHIP_STATUS_DISABLED,
 )
@@ -54,6 +56,9 @@ from authzkit.tenancy.models import (
 )
 from authzkit.tenancy.models import (
     ExternalIdentity as ExternalIdentityModel,
+)
+from authzkit.tenancy.models import (
+    Group as GroupModel,
 )
 from authzkit.tenancy.models import (
     Membership as MembershipModel,
@@ -147,6 +152,16 @@ class SqlAlchemyStore:
             user_id=row.user_id,
             status=row.status,
             roles=frozenset(role_names),
+        )
+
+    @staticmethod
+    def _to_group(row: orm.Group) -> GroupModel:
+        return GroupModel(
+            id=row.id,
+            tenant_id=row.tenant_id,
+            display_name=row.display_name,
+            external_id=row.external_id,
+            source=row.source,
         )
 
     @staticmethod
@@ -575,7 +590,185 @@ class SqlAlchemyStore:
                         orm.Membership.application_id.is_(None),
                     )
                 )
-            return row is not None and row.status == MEMBERSHIP_STATUS_ACTIVE
+            if row is not None:
+                return row.status == MEMBERSHIP_STATUS_ACTIVE
+            # No membership at all: a group role for this application is enough.
+            link = s.execute(
+                self._group_role_links(tenant_id, application_id, user_id).limit(1)
+            ).first()
+            return link is not None
+
+    # ---- Groups --------------------------------------------------------------
+
+    def create_group(
+        self, *, tenant_id: str, display_name: str, external_id: str | None = None
+    ) -> GroupModel:
+        with self.session() as s:
+            row = orm.Group(
+                id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                display_name=display_name,
+                external_id=external_id,
+                source=GROUP_SOURCE_LOCAL,
+            )
+            s.add(row)
+            s.commit()
+            return self._to_group(row)
+
+    def get_group(self, group_id: str) -> GroupModel | None:
+        with self.session() as s:
+            row = s.get(orm.Group, group_id)
+            return self._to_group(row) if row else None
+
+    def list_groups(
+        self,
+        *,
+        tenant_id: str,
+        display_name: str | None = None,
+        external_id: str | None = None,
+        offset: int = 0,
+        limit: int | None = None,
+    ) -> list[GroupModel]:
+        stmt = select(orm.Group).where(orm.Group.tenant_id == tenant_id)
+        if display_name is not None:
+            stmt = stmt.where(orm.Group.display_name == display_name)
+        if external_id is not None:
+            stmt = stmt.where(orm.Group.external_id == external_id)
+        stmt = stmt.order_by(orm.Group.display_name, orm.Group.id).offset(offset).limit(limit)
+        with self.session() as s:
+            return [self._to_group(r) for r in s.scalars(stmt).all()]
+
+    def list_groups_for_user(self, user_id: str) -> list[GroupModel]:
+        with self.session() as s:
+            rows = s.scalars(
+                select(orm.Group)
+                .join(orm.group_members, orm.group_members.c.group_id == orm.Group.id)
+                .where(orm.group_members.c.user_id == user_id)
+            ).all()
+            return [self._to_group(r) for r in rows]
+
+    def update_group(
+        self, group_id: str, *, display_name: str, external_id: str | None
+    ) -> GroupModel | None:
+        with self.session() as s:
+            row = s.get(orm.Group, group_id)
+            if row is None:
+                return None
+            row.display_name = display_name
+            row.external_id = external_id
+            s.commit()
+            return self._to_group(row)
+
+    def delete_group(self, group_id: str) -> None:
+        with self.session() as s:
+            # Links explicitly: SQLite doesn't enforce the ON DELETE CASCADE.
+            for table in (orm.group_members, orm.group_roles):
+                s.execute(delete(table).where(table.c.group_id == group_id))
+            s.execute(delete(orm.Group).where(orm.Group.id == group_id))
+            s.commit()
+
+    def add_group_member(self, group_id: str, user_id: str) -> None:
+        """Idempotent, also when two callers add the same user at once."""
+        members = orm.group_members
+        is_member = select(members.c.user_id).where(
+            members.c.group_id == group_id, members.c.user_id == user_id
+        )
+        with self.session() as s:
+            if s.scalar(is_member) is not None:
+                return
+            try:
+                s.execute(members.insert().values(group_id=group_id, user_id=user_id))
+                s.commit()
+            except IntegrityError:
+                s.rollback()
+                if s.scalar(is_member) is None:
+                    raise
+
+    def remove_group_member(self, group_id: str, user_id: str) -> None:
+        members = orm.group_members
+        with self.session() as s:
+            s.execute(
+                delete(members).where(
+                    members.c.group_id == group_id, members.c.user_id == user_id
+                )
+            )
+            s.commit()
+
+    def list_group_members(
+        self, group_id: str, *, offset: int = 0, limit: int | None = None
+    ) -> list[UserModel]:
+        with self.session() as s:
+            rows = s.scalars(
+                select(orm.User)
+                .join(orm.group_members, orm.group_members.c.user_id == orm.User.id)
+                .where(orm.group_members.c.group_id == group_id)
+                .order_by(orm.User.id)
+                .offset(offset)
+                .limit(limit)
+            ).all()
+            return [self._to_user(r) for r in rows]
+
+    def list_group_roles(self, group_id: str) -> list[RoleModel]:
+        with self.session() as s:
+            rows = s.scalars(
+                select(orm.Role)
+                .join(orm.group_roles, orm.group_roles.c.role_id == orm.Role.id)
+                .where(orm.group_roles.c.group_id == group_id)
+                .order_by(orm.Role.name, orm.Role.id)
+            ).all()
+            return [self._to_role(r) for r in rows]
+
+    def set_group_roles(
+        self, group_id: str, *, application_id: str | None, role_names: set[str]
+    ) -> None:
+        """Replace the group's roles of one application (``None``: platform
+        roles); its roles in other applications stay.
+
+        Raises :class:`UnknownNamesError` (nothing written) for unknown names.
+        """
+        with self.session() as s:
+            group = s.get(orm.Group, group_id)
+            if group is None:
+                return
+            rows = self._assignable_roles(
+                s, tenant_id=group.tenant_id, application_id=application_id, names=role_names
+            )
+            UnknownNamesError.check("role", role_names, rows)
+            current = set(
+                s.scalars(
+                    select(orm.Role.id)
+                    .join(orm.group_roles, orm.group_roles.c.role_id == orm.Role.id)
+                    .where(
+                        orm.group_roles.c.group_id == group_id,
+                        orm.Role.application_id.is_(None)
+                        if application_id is None
+                        else orm.Role.application_id == application_id,
+                    )
+                ).all()
+            )
+            self._replace_links(
+                s, orm.group_roles, "group_id", group_id, {r.id for r in rows.values()}, current
+            )
+            s.commit()
+
+    @staticmethod
+    def _group_role_links(tenant_id: str, application_id: str, user_id: str) -> Select:
+        """``(group id, group name, role)`` for the roles of the user's groups
+        that count in this application."""
+        return (
+            select(orm.Group.id, orm.Group.display_name, orm.Role)
+            .join(orm.group_members, orm.group_members.c.group_id == orm.Group.id)
+            .join(orm.group_roles, orm.group_roles.c.group_id == orm.Group.id)
+            .join(orm.Role, orm.Role.id == orm.group_roles.c.role_id)
+            .where(
+                orm.group_members.c.user_id == user_id,
+                orm.Group.tenant_id == tenant_id,
+                or_(
+                    orm.Role.application_id == application_id,
+                    orm.Role.application_id.is_(None),
+                ),
+            )
+        )
 
     # ---- Roles & Permissions -------------------------------------------------
 
@@ -623,8 +816,11 @@ class SqlAlchemyStore:
             }
 
     @staticmethod
-    def _effective_role_ids(s: Session, tenant_id: str, linked: Iterable[orm.Role]) -> set[str]:
-        """Role ids that actually grant permissions for links in ``tenant_id``.
+    def _effective_role_ids(
+        s: Session, tenant_id: str, linked: Iterable[orm.Role]
+    ) -> dict[str, str]:
+        """Linked role id -> the role id that actually grants permissions in
+        ``tenant_id``.
 
         A tenant role named like a linked application-wide role overrides it,
         no matter which was created first. Links to another tenant's role
@@ -643,7 +839,7 @@ class SqlAlchemyStore:
             ).all():
                 overrides[(o.application_id, o.name)] = o.id
         return {
-            overrides.get((r.application_id, r.name), r.id)
+            r.id: overrides.get((r.application_id, r.name), r.id)
             if r.tenant_id is None and r.agent_id is None
             else r.id
             for r in own
@@ -771,51 +967,82 @@ class SqlAlchemyStore:
 
     # ---- Aggregated permission resolution -----------------------------------
 
-    def resolve_user_permissions(
+    def list_user_grants(
         self, *, tenant_id: str, application_id: str, user_id: str
-    ) -> set[str]:
+    ) -> list[UserGrant]:
+        """Every role the user holds here, with its source and permissions."""
         with self.session() as s:
-            # Eligible memberships: app-scoped for this app OR tenant-wide.
+            # Relevant memberships: app-scoped for this app OR tenant-wide.
             # Memberships in *other* apps must not contribute permissions
             # to this app — that would cross application isolation.
-            membership_rows = s.scalars(
+            memberships = s.scalars(
                 select(orm.Membership).where(
                     orm.Membership.tenant_id == tenant_id,
                     orm.Membership.user_id == user_id,
-                    orm.Membership.status == MEMBERSHIP_STATUS_ACTIVE,
                     or_(
                         orm.Membership.application_id == application_id,
                         orm.Membership.application_id.is_(None),
                     ),
                 )
             ).all()
-            ids = [m.id for m in membership_rows]
-            if not ids:
-                return set()
-            linked = s.scalars(
-                select(orm.Role)
-                .join(orm.membership_roles, orm.membership_roles.c.role_id == orm.Role.id)
-                .where(orm.membership_roles.c.membership_id.in_(ids))
-            ).all()
-            role_ids = self._effective_role_ids(s, tenant_id, linked)
-            if not role_ids:
-                return set()
+            active = [m.id for m in memberships if m.status == MEMBERSHIP_STATUS_ACTIVE]
+            links: list[tuple[str, str, str | None, orm.Role]] = []
+            if active:
+                links += [
+                    (GRANT_SOURCE_MEMBERSHIP, membership_id, None, role)
+                    for membership_id, role in s.execute(
+                        select(orm.membership_roles.c.membership_id, orm.Role)
+                        .join(orm.Role, orm.membership_roles.c.role_id == orm.Role.id)
+                        .where(orm.membership_roles.c.membership_id.in_(active))
+                    ).all()
+                ]
+            # A blocked membership always wins over groups.
+            if len(active) == len(memberships):
+                links += [
+                    (GRANT_SOURCE_GROUP, group_id, name, role)
+                    for group_id, name, role in s.execute(
+                        self._group_role_links(tenant_id, application_id, user_id)
+                    ).all()
+                ]
+            effective = self._effective_role_ids(s, tenant_id, [link[3] for link in links])
+            if not effective:
+                return []
             # Restrict permissions to those scoped to this app (or unscoped
             # platform permissions). A tenant-wide membership might carry a
             # platform role; its permissions still need to be relevant here.
-            rows = s.execute(
-                select(orm.Permission.name)
-                .join(orm.role_permissions, orm.role_permissions.c.permission_id == orm.Permission.id)
+            permissions: dict[str, set[str]] = {}
+            for role_id, name in s.execute(
+                select(orm.role_permissions.c.role_id, orm.Permission.name)
+                .join(orm.Permission, orm.role_permissions.c.permission_id == orm.Permission.id)
                 .where(
-                    orm.role_permissions.c.role_id.in_(role_ids),
+                    orm.role_permissions.c.role_id.in_(set(effective.values())),
                     orm.Permission.active,
                     or_(
                         orm.Permission.application_id == application_id,
                         orm.Permission.application_id.is_(None),
                     ),
                 )
-            ).all()
-            return {r[0] for r in rows}
+            ).all():
+                permissions.setdefault(role_id, set()).add(name)
+            return [
+                UserGrant(
+                    source=source,
+                    source_id=source_id,
+                    source_name=source_name,
+                    role=role.name,
+                    permissions=frozenset(permissions.get(effective[role.id], ())),
+                )
+                for source, source_id, source_name, role in links
+                if role.id in effective
+            ]
+
+    def resolve_user_permissions(
+        self, *, tenant_id: str, application_id: str, user_id: str
+    ) -> set[str]:
+        grants = self.list_user_grants(
+            tenant_id=tenant_id, application_id=application_id, user_id=user_id
+        )
+        return set().union(*(g.permissions for g in grants))
 
     def resolve_agent_permissions(
         self, *, tenant_id: str, application_id: str, agent_id: str
@@ -833,7 +1060,7 @@ class SqlAlchemyStore:
                 .join(orm.agent_roles, orm.agent_roles.c.role_id == orm.Role.id)
                 .where(orm.agent_roles.c.agent_id == agent_id)
             ).all()
-            role_ids = self._effective_role_ids(s, tenant_id, linked)
+            role_ids = set(self._effective_role_ids(s, tenant_id, linked).values())
             if not role_ids:
                 return set()
             rows = s.execute(
@@ -1554,6 +1781,7 @@ class SqlAlchemyStore:
             default = self._role_by_name(s, application_id, None, name)
             for table, key in (
                 (orm.membership_roles, orm.membership_roles.c.membership_id),
+                (orm.group_roles, orm.group_roles.c.group_id),
                 (orm.agent_roles, orm.agent_roles.c.agent_id),
             ):
                 holders = set(s.scalars(select(key).where(table.c.role_id == override.id)).all())

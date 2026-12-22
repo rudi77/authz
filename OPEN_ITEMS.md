@@ -107,7 +107,7 @@ unavailable in CI sandbox; tests run when PyJWT is installed). Update the
 
 | Status | Item | Notes |
 |---|---|---|
-| 🟧 | **SCIM provisioning endpoint** | Enterprise customers expect SCIM 2.0 for user lifecycle. Without it, onboarding 1k users requires 1k API calls. |
+| 🟧 | **SCIM provisioning endpoint** | Groups are in place (`docs/rbac.md#groups`); open: `/scim/v2/Users` + `/Groups`, a per-tenant `active` flag and a `scim:<tenant>` scope. Enterprise customers expect SCIM 2.0 for user lifecycle. Without it, onboarding 1k users requires 1k API calls. |
 | 🟧 | **Bulk membership operations** | `POST /v1/tenants/{tid}/memberships:batch`. |
 | ✅ | ~~**JWT validation as first-class middleware**~~ | Landed — see "Recently closed (2026-05 OAuth 2.0 rollout)". |
 | 🟨 | **Token introspection endpoint** | RFC 7662 — apps without JWT verification can ask the service to verify. Bumped from 🟨 to "follow-up" — see roadmap section. |

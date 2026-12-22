@@ -13,11 +13,19 @@ from typing import Any
 
 from authzkit.agents.models import Agent
 from authzkit.provisioning import UnknownNamesError
-from authzkit.rbac.models import Permission, Role, RoleScope
+from authzkit.rbac.models import (
+    GRANT_SOURCE_GROUP,
+    GRANT_SOURCE_MEMBERSHIP,
+    Permission,
+    Role,
+    RoleScope,
+    UserGrant,
+)
 from authzkit.tenancy.models import (
     MEMBERSHIP_STATUS_ACTIVE,
     Application,
     ExternalIdentity,
+    Group,
     Membership,
     Tenant,
     TenantIdentityMapping,
@@ -43,6 +51,9 @@ class InMemoryStore:
         self.permissions: dict[str, Permission] = {}
         self.role_permissions: dict[str, set[str]] = {}  # role_id -> {permission_id}
         self.membership_roles: dict[str, set[str]] = {}  # membership_id -> {role_id}
+        self.groups: dict[str, Group] = {}
+        self.group_members: dict[str, set[str]] = {}  # group_id -> {user_id}
+        self.group_roles: dict[str, set[str]] = {}  # group_id -> {role_id}
         self.agents: dict[str, Agent] = {}
         self.agent_roles: dict[str, set[str]] = {}  # agent_id -> {role_id}
         self.tenant_feature_flags: dict[tuple[str, str | None], dict[str, Any]] = {}
@@ -235,7 +246,72 @@ class InMemoryStore:
         )
         if m is None:
             m = self.get_membership(tenant_id=tenant_id, application_id=None, user_id=user_id)
-        return m is not None and m.status == MEMBERSHIP_STATUS_ACTIVE
+        if m is not None:
+            return m.status == MEMBERSHIP_STATUS_ACTIVE
+        return bool(self._group_role_links(tenant_id, application_id, user_id))
+
+    # ---- Groups --------------------------------------------------------------
+
+    def create_group(
+        self, *, tenant_id: str, display_name: str, external_id: str | None = None
+    ) -> Group:
+        if external_id is not None and any(
+            g.tenant_id == tenant_id and g.external_id == external_id
+            for g in self.groups.values()
+        ):
+            raise ValueError(f"group external_id {external_id!r} already exists")
+        group = Group(
+            id=_new_id(), tenant_id=tenant_id, display_name=display_name, external_id=external_id
+        )
+        self.groups[group.id] = group
+        self.group_members[group.id] = set()
+        self.group_roles[group.id] = set()
+        return group
+
+    def get_group(self, group_id: str) -> Group | None:
+        return self.groups.get(group_id)
+
+    def delete_group(self, group_id: str) -> None:
+        self.groups.pop(group_id, None)
+        self.group_members.pop(group_id, None)
+        self.group_roles.pop(group_id, None)
+
+    def list_groups_for_user(self, user_id: str) -> list[Group]:
+        return [g for g in self.groups.values() if user_id in self.group_members[g.id]]
+
+    def add_group_member(self, group_id: str, user_id: str) -> None:
+        self.group_members[group_id].add(user_id)
+
+    def remove_group_member(self, group_id: str, user_id: str) -> None:
+        self.group_members[group_id].discard(user_id)
+
+    def set_group_roles(
+        self, group_id: str, *, application_id: str | None, role_names: set[str]
+    ) -> None:
+        """Same contract as the SQL store."""
+        group = self.groups[group_id]
+        found = self.find_assignable_roles(
+            tenant_id=group.tenant_id, application_id=application_id, names=role_names
+        )
+        UnknownNamesError.check("role", role_names, found)
+        others = {
+            rid
+            for rid in self.group_roles[group_id]
+            if self.roles[rid].application_id != application_id
+        }
+        self.group_roles[group_id] = others | {r.id for r in found.values()}
+
+    def _group_role_links(
+        self, tenant_id: str, application_id: str, user_id: str
+    ) -> list[tuple[Group, Role]]:
+        """Roles of the user's groups that count in this application."""
+        return [
+            (g, self.roles[rid])
+            for g in self.list_groups_for_user(user_id)
+            if g.tenant_id == tenant_id
+            for rid in self.group_roles[g.id]
+            if self.roles[rid].application_id in (application_id, None)
+        ]
 
     # ---- Roles + Permissions -------------------------------------------------
 
@@ -355,29 +431,55 @@ class InMemoryStore:
 
     # ---- Aggregated permission resolution -----------------------------------
 
-    def resolve_user_permissions(
+    def list_user_grants(
         self, *, tenant_id: str, application_id: str, user_id: str
-    ) -> set[str]:
-        # Union of (app-scoped for this app) ∪ (tenant-wide) memberships.
-        # Memberships in other apps must not contribute — that would cross
-        # application isolation. Permissions from each membership are also
+    ) -> list[UserGrant]:
+        # Union of (app-scoped for this app) ∪ (tenant-wide) memberships and
+        # the user's groups. Memberships in other apps must not contribute —
+        # that would cross application isolation. Permissions are also
         # filtered to those scoped to this app or unscoped platform perms.
-        candidates = [
+        memberships = [
             m
             for m in self.memberships.values()
             if m.tenant_id == tenant_id
             and m.user_id == user_id
-            and m.status == MEMBERSHIP_STATUS_ACTIVE
-            and (m.application_id == application_id or m.application_id is None)
+            and m.application_id in (application_id, None)
         ]
-        permissions: set[str] = set()
-        for m in candidates:
-            linked = self.membership_roles.get(m.id, set())
-            for role_id in self._effective_role_ids(tenant_id, linked):
-                for p in self.list_role_permissions(role_id):
-                    if p.application_id in (application_id, None) and p.active:
-                        permissions.add(p.name)
-        return permissions
+        links: list[tuple[str, str, str | None, Role]] = [
+            (GRANT_SOURCE_MEMBERSHIP, m.id, None, self.roles[rid])
+            for m in memberships
+            if m.status == MEMBERSHIP_STATUS_ACTIVE
+            for rid in self.membership_roles.get(m.id, set())
+        ]
+        # A blocked membership always wins over groups.
+        if all(m.status == MEMBERSHIP_STATUS_ACTIVE for m in memberships):
+            links += [
+                (GRANT_SOURCE_GROUP, g.id, g.display_name, role)
+                for g, role in self._group_role_links(tenant_id, application_id, user_id)
+            ]
+        return [
+            UserGrant(
+                source=source,
+                source_id=source_id,
+                source_name=source_name,
+                role=role.name,
+                permissions=frozenset(
+                    p.name
+                    for effective_id in self._effective_role_ids(tenant_id, {role.id})
+                    for p in self.list_role_permissions(effective_id)
+                    if p.application_id in (application_id, None) and p.active
+                ),
+            )
+            for source, source_id, source_name, role in links
+        ]
+
+    def resolve_user_permissions(
+        self, *, tenant_id: str, application_id: str, user_id: str
+    ) -> set[str]:
+        grants = self.list_user_grants(
+            tenant_id=tenant_id, application_id=application_id, user_id=user_id
+        )
+        return set().union(*(g.permissions for g in grants))
 
     def resolve_agent_permissions(
         self, *, tenant_id: str, application_id: str, agent_id: str

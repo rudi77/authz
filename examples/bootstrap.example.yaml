@@ -56,6 +56,12 @@ agents:
   - name: Contract Analyzer
     role: contract_analysis_agent
 
+# Everyone in a group gets its roles, no membership needed. Add members with
+# `members: [<internal-user-id>]` or PUT /v1/groups/{id}/members/{user_id}.
+groups:
+  - name: Legal Team
+    roles: [legal_reviewer]
+
 # Memberships are commented out by default — production setups usually
 # create them via invitations / SCIM rather than at bootstrap time.
 # memberships:

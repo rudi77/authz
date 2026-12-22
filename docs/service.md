@@ -58,6 +58,12 @@ Tenant/application accept id or slug; subjects accept `user_ref`
 | PUT | `/v1/roles/{id}/permissions` | Replace role's permissions |
 | POST/GET | `/v1/tenants/{tid}/memberships` | Membership CRUD |
 | PATCH | `/v1/memberships/{id}` | Update roles or status |
+| POST/GET | `/v1/tenants/{tid}/groups` | Create / list groups (filter: `display_name`, `external_id`) |
+| GET/PATCH/DELETE | `/v1/groups/{id}` | One group |
+| GET | `/v1/groups/{id}/members` | List members |
+| PUT/DELETE | `/v1/groups/{id}/members/{user_id}` | Add / remove a member (idempotent) |
+| GET/PUT | `/v1/groups/{id}/roles` | List roles / replace those of one application |
+| GET | `/v1/tenants/{tid}/applications/{aid}/users/{uid}/access` | Effective permissions and which membership or group each role comes from |
 
 ### Agents
 

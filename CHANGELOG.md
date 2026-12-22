@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased — Groups
+
+### New
+
+- **Groups**: tenant-scoped, carry roles; members get access without a
+  membership. A membership that is not `active` always wins over groups.
+  Without groups every decision stays the same. Endpoints under
+  `/v1/tenants/{tid}/groups` and `/v1/groups/{id}`, `AuthzAdminClient`
+  methods, a `groups:` section in `authz bootstrap`, migration `0006`.
+  See `docs/rbac.md#groups`.
+- `GET /v1/tenants/{tid}/applications/{aid}/users/{uid}/access`: effective
+  permissions and the membership or group each role comes from.
+
+### Fixed
+
+- `POST /v1/resolve-context` returned no permissions for a user with only a
+  tenant-wide membership.
+
+### Changed
+
+- `resolve-context` `roles` now lists every role behind `permissions`. With
+  both an application and a tenant-wide membership it used to list only the
+  former's roles.
+- `PermissionResolver.resolve_membership_permissions` takes `application_id`
+  for tenant-wide memberships and raises `ValueError` without it (was: an
+  empty set).
+- Custom storage backends need `RBACRepository.list_user_grants` and
+  `TenancyRepository.list_groups_for_user`.
+
 ## Unreleased — C# SDK
 
 ### New
