@@ -124,7 +124,7 @@ the IdP know about all your tenants? do you want self-service?).
 
 It will **never** create memberships or group members (a `groups` claim
 is ignored). They are how access is granted, so they require an explicit admin action: invitation,
-SCIM provision, manual API call.
+[SCIM provisioning](scim.md) (group members), manual API call.
 
 ## See also
 

@@ -218,8 +218,11 @@ def cmd_bootstrap(args: argparse.Namespace) -> None:
             client.set_group_roles(
                 group.id, application_id=application.id, roles=g.get("roles") or []
             )
-            for user_id in g.get("members") or []:
-                client.add_group_member(group.id, user_id)
+            if group.source == "local":
+                for user_id in g.get("members") or []:
+                    client.add_group_member(group.id, user_id)
+            elif g.get("members"):
+                print(f"  skip members of {group.display_name}: provisioned by the IdP")
             print(f"  group {group.display_name} ({group.id}) roles={g.get('roles') or []}")
 
         # Agents

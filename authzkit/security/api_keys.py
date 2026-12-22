@@ -1,7 +1,8 @@
 """Scoped API key service.
 
 Stored hashed, compared with constant-time semantics, scoped to either a
-surface (``admin`` / ``runtime``) or a tenant (``tenant:<id>``).
+surface (``admin`` / ``runtime``), a tenant (``tenant:<id>``) or a tenant's
+SCIM endpoints (``scim:<id>``).
 """
 
 from __future__ import annotations
@@ -15,6 +16,11 @@ from datetime import UTC, datetime
 
 SCOPE_ADMIN = "admin"
 SCOPE_RUNTIME = "runtime"
+
+
+def scim_scope(tenant_id: str) -> str:
+    """Scope of an IdP that provisions one tenant over SCIM, and nothing else."""
+    return f"scim:{tenant_id}"
 
 
 @dataclass(frozen=True)

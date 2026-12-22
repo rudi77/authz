@@ -196,6 +196,14 @@ class Group(Base):
         DateTime(timezone=True), default=_now, onupdate=_now
     )
 
+    # The IdP that provisions this group (``source == "scim"``).
+    identity_mapping_id: Mapped[str | None] = mapped_column(
+        UUIDType,
+        ForeignKey("tenant_identity_mappings.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+
     __table_args__ = (UniqueConstraint("tenant_id", "external_id"),)
 
 
@@ -216,6 +224,43 @@ group_roles = Table(
     Column("role_id", UUIDType, ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
     Column("created_at", DateTime(timezone=True), default=_now, nullable=False),
 )
+
+
+class ScimUser(Base):
+    """A user as one IdP provisioned it into one tenant.
+
+    ``active = false`` blocks the user in that tenant, whatever memberships
+    and groups say. Deleted users stay as inactive tombstones for that reason.
+    """
+
+    __tablename__ = "scim_users"
+    mapping_id: Mapped[str] = mapped_column(
+        UUIDType, ForeignKey("tenant_identity_mappings.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUIDType, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    tenant_id: Mapped[str] = mapped_column(  # the mapping's, for decisions
+        UUIDType, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    external_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    user_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Case-folded (which can lengthen it) for uniqueness; NULL once deleted.
+    user_name_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    deleted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    attributes: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
+
+    __table_args__ = (
+        UniqueConstraint("mapping_id", "user_name_key"),
+        Index("ix_scim_users_tenant_user", "tenant_id", "user_id"),
+    )
 
 
 class Permission(Base):

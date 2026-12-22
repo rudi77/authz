@@ -135,7 +135,7 @@ Use one of:
 - The admin API / SDK: `admin.create_membership(...)`
 - The invitation flow: `admin.create_invitation` → user clicks link →
   `accept_invitation` (creates the membership atomically)
-- A SCIM-style provisioner that calls the admin API
+- An IdP that fills groups over [SCIM](scim.md)
 
 Never create memberships or group members from runtime code paths; that's a privilege
 escalation surface.
@@ -178,6 +178,8 @@ admin.add_group_member(legal.id, user.id)
   trust.
 - `external_id` is the group's id at the IdP, unique per tenant. Display
   names are not unique. Groups are flat; nesting is not supported.
+- An IdP can fill groups over [SCIM](scim.md). A user it deactivates has no
+  access in the tenant, whatever memberships and groups say.
 
 Changes take effect on the next decision (SDK caches: after their TTL).
 

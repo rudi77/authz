@@ -19,7 +19,7 @@ from authz_service.middleware import paginate_params
 from authz_service.references import require_application, require_tenant
 from authzkit.rbac.checker import SUBJECT_USER, AuthorizationEngine, Subject
 from authzkit.storage.sqlalchemy import SqlAlchemyStore
-from authzkit.tenancy.models import Application, Group
+from authzkit.tenancy.models import GROUP_SOURCE_LOCAL, Application, Group
 
 router = APIRouter(prefix="/v1", tags=["groups"])
 
@@ -106,6 +106,17 @@ def _existing_group(group_id: UUID, store: Store) -> Group:
 ExistingGroup = Annotated[Group, Depends(_existing_group)]
 
 
+def _local_group(group: ExistingGroup) -> Group:
+    """Name and members of a SCIM group belong to the IdP, which would not
+    notice a change made here. Roles and deletion stay possible."""
+    if group.source != GROUP_SOURCE_LOCAL:
+        raise HTTPException(status_code=409, detail={"reason": "group_managed_by_idp"})
+    return group
+
+
+LocalGroup = Annotated[Group, Depends(_local_group)]
+
+
 def _require_user(store: SqlAlchemyStore, user_id: UUID) -> str:
     if store.get_user(str(user_id)) is None:
         raise HTTPException(status_code=404, detail={"reason": "user_not_found"})
@@ -168,7 +179,7 @@ def get_group(group: ExistingGroup) -> GroupOut:
 @router.patch(
     "/groups/{group_id}", response_model=GroupOut, dependencies=[Depends(require_admin)]
 )
-def update_group(body: GroupPatch, group: ExistingGroup, store: Store) -> GroupOut:
+def update_group(body: GroupPatch, group: LocalGroup, store: Store) -> GroupOut:
     try:
         updated = store.update_group(
             group.id,
@@ -212,7 +223,7 @@ def list_group_members(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_admin)],
 )
-def add_group_member(user_id: UUID, group: ExistingGroup, store: Store) -> Response:
+def add_group_member(user_id: UUID, group: LocalGroup, store: Store) -> Response:
     """Idempotent."""
     store.add_group_member(group.id, _require_user(store, user_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -223,7 +234,7 @@ def add_group_member(user_id: UUID, group: ExistingGroup, store: Store) -> Respo
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_admin)],
 )
-def remove_group_member(user_id: UUID, group: ExistingGroup, store: Store) -> Response:
+def remove_group_member(user_id: UUID, group: LocalGroup, store: Store) -> Response:
     """Idempotent."""
     store.remove_group_member(group.id, str(user_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

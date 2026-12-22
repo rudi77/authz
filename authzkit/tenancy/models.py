@@ -80,6 +80,7 @@ class Membership:
 
 
 GROUP_SOURCE_LOCAL = "local"
+GROUP_SOURCE_SCIM = "scim"  # name and members belong to the IdP
 
 
 @dataclass(frozen=True)

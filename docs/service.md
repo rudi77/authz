@@ -65,6 +65,16 @@ Tenant/application accept id or slug; subjects accept `user_ref`
 | GET/PUT | `/v1/groups/{id}/roles` | List roles / replace those of one application |
 | GET | `/v1/tenants/{tid}/applications/{aid}/users/{uid}/access` | Effective permissions and which membership or group each role comes from |
 
+### SCIM 2.0
+
+For IdPs, see [SCIM provisioning](scim.md). Scope `scim:<tenant id>`.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET/POST | `/scim/v2/{mapping_id}/Users`, `…/Groups` | List (filter, paging) / provision |
+| GET/PUT/PATCH/DELETE | `/scim/v2/{mapping_id}/Users/{id}`, `…/Groups/{id}` | One user / group |
+| GET | `/scim/v2/{mapping_id}/ServiceProviderConfig`, `…/ResourceTypes`, `…/Schemas` | Discovery |
+
 ### Agents
 
 | Method | Path | Purpose |

@@ -67,6 +67,16 @@ EXEMPT = {
         "/v1/groups/{group_id}/members/{user_id}",
     ): "platform: directory; the manager chose which groups hold the app's roles",
     ("DELETE", "/v1/groups/{group_id}/members/{user_id}"): "only removes access",
+    **{
+        (method, f"/scim/v2/{{mapping_id}}/{path}"): "tenant directory, no roles"
+        for path, methods in {
+            "Users": ["POST"],
+            "Users/{user_id}": ["PUT", "PATCH", "DELETE"],
+            "Groups": ["POST"],
+            "Groups/{group_id}": ["PUT", "PATCH", "DELETE"],
+        }.items()
+        for method in methods
+    },
     ("POST", "/v1/delegations"): "runtime: grants",
     ("POST", "/v1/delegations/revoke"): "delegation revocation (operator may always revoke)",
     ("POST", "/v1/delegations/introspect"): "runtime: read-only check",

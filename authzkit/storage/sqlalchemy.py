@@ -479,6 +479,23 @@ class SqlAlchemyStore:
                 external_tenant_id=row.external_tenant_id,
             )
 
+    def get_tenant_identity_mapping(self, mapping_id: str) -> TenantIdentityMappingModel | None:
+        try:
+            key = str(uuid.UUID(mapping_id))
+        except ValueError:
+            return None
+        with self.session() as s:
+            row = s.get(orm.TenantIdentityMapping, key)
+            if row is None:
+                return None
+            return TenantIdentityMappingModel(
+                id=row.id,
+                tenant_id=row.tenant_id,
+                provider=row.provider,
+                issuer=row.issuer,
+                external_tenant_id=row.external_tenant_id,
+            )
+
     # ---- Memberships ---------------------------------------------------------
 
     def membership_role_names(self, s: Session, membership_id: str) -> list[str]:
@@ -574,6 +591,18 @@ class SqlAlchemyStore:
         self, *, tenant_id: str, application_id: str, user_id: str
     ) -> bool:
         with self.session() as s:
+            # Deactivated by the tenant's IdP: beats memberships and groups.
+            deactivated = s.scalar(
+                select(orm.ScimUser.user_id)
+                .where(
+                    orm.ScimUser.tenant_id == tenant_id,
+                    orm.ScimUser.user_id == user_id,
+                    orm.ScimUser.active.is_(False),
+                )
+                .limit(1)
+            )
+            if deactivated is not None:
+                return False
             row = s.scalar(
                 select(orm.Membership).where(
                     orm.Membership.tenant_id == tenant_id,

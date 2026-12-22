@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — SCIM 2.0 provisioning
+
+### New
+
+- `/scim/v2/{mapping_id}/Users` and `/Groups` (RFC 7643 / 7644) for one
+  tenant identity mapping, with discovery endpoints. Setup for Entra ID and
+  Okta: `docs/scim.md`. The protocol part is reusable without the service
+  (`authzkit.scim`).
+- API key scope `scim:<tenant id>`: only that tenant's SCIM endpoints.
+- A user the IdP deactivates or deletes has no access in that tenant,
+  whatever memberships and groups say.
+- A SCIM group takes over a local group with the same `external_id`,
+  including its roles. Name and members of SCIM groups are read-only in the
+  admin API (`409 group_managed_by_idp`).
+- Migration `0007`.
+
 ## Unreleased — Groups
 
 ### New

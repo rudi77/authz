@@ -44,6 +44,7 @@ This is a Policy Decision Point (PDP), not an authenticator and not a tool runti
    - `policies/` — optional ABAC engine layered after RBAC.
    - `storage/` — `memory.py` (tests), `sqlalchemy.py` (prod). Both implement the same repository protocols.
    - `security/` — hashed scoped API keys + invitations.
+   - `scim/` — SCIM 2.0: `protocol.py` (filters, PATCH, no storage) and `directory.py` (SQL store). A `scim_users` row with `active = false` blocks the user in that tenant; checked in `is_user_membership_active`.
 2. `authz_service/` — FastAPI app wrapping authzkit.
    - `main.py` is the app factory. Middleware stack registered in reverse runtime order: `RequestContextMiddleware` (innermost) → `RateLimitMiddleware` → `IdempotencyMiddleware` → `CORSMiddleware`.
    - `dependencies.py` is the DI hub: lazy global `_engine` / `_store`, API-key resolution, audit sink.

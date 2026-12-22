@@ -47,6 +47,7 @@ application; with neither there is no access. A user may have
 memberships in many tenants; each carries its own role list. A
 membership that is not `active` always wins: it blocks the user no
 matter which groups they are in. See [RBAC → Groups](rbac.md#groups).
+A user deactivated by the tenant's IdP over [SCIM](scim.md) is blocked too.
 
 ## RBAC primitives
 

@@ -34,6 +34,7 @@ from authz_service.api.permissions import router as permissions_router
 from authz_service.api.policies import router as memberships_router
 from authz_service.api.provisioning import router as provisioning_router
 from authz_service.api.roles import router as roles_router
+from authz_service.api.scim import router as scim_router
 from authz_service.api.tenants import router as tenants_router
 from authz_service.audit_retention import AuditRetentionWorker
 from authz_service.config import (
@@ -221,6 +222,7 @@ def create_app() -> FastAPI:
     app.include_router(invitations_router)
     app.include_router(admin_router)
     app.include_router(delegations_router)
+    app.include_router(scim_router)
 
     # OAuth: each half toggles independently.
     if settings.oauth_as_enabled:
