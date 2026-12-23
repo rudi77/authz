@@ -195,6 +195,19 @@ def test_unknown_role_changes_nothing(env):
     assert _permissions(env) == {"docs.read"}
 
 
+def test_unknown_membership_role_changes_nothing(env):
+    where = {"tenant_id": env.tenant, "application_id": env.app}
+    user = env.user
+    with pytest.raises(UnknownNamesError):
+        env.store.create_membership(**where, user_id=user, roles={"writer", "nope"})
+    assert env.store.get_membership(**where, user_id=user) is None
+
+    membership = env.store.create_membership(**where, user_id=user, roles={"writer"})
+    with pytest.raises(UnknownNamesError):
+        env.store.set_membership_roles(membership.id, {"nope"})
+    assert env.store.get_membership(**where, user_id=user).roles == {"writer"}
+
+
 def test_other_tenants_role_is_not_assignable(env):
     elsewhere = env.store.create_tenant(slug="globex", name="Globex")
     env.store.create_role(

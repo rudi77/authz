@@ -9,6 +9,15 @@
   See `docs/operations.md`.
 - `GET /v1/audit?user_id=…`.
 
+### Changed
+
+- **Breaking:** creating or updating a membership and creating an invitation
+  with an unknown role name is now `422 unknown_role` and writes nothing
+  (`UnknownNamesError` in both stores). The name used to be ignored, leaving
+  the user without the role. Roles without an `application_id` must be
+  platform roles. Accepting an older invitation that names an unknown role
+  fails the same way and leaves it pending: revoke it and send a new one.
+
 ### Fixed
 
 - `PATCH /v1/memberships/{id}` writes status and roles in one transaction.

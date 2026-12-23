@@ -56,8 +56,8 @@ Tenant/application accept id or slug; subjects accept `user_ref`
 | POST/GET | `/v1/applications/{id}/roles` | Role CRUD |
 | POST/GET | `/v1/applications/{id}/permissions` | Permission CRUD |
 | PUT | `/v1/roles/{id}/permissions` | Replace role's permissions |
-| POST/GET | `/v1/tenants/{tid}/memberships` | Membership CRUD |
-| PATCH | `/v1/memberships/{id}` | Update roles or status |
+| POST/GET | `/v1/tenants/{tid}/memberships` | Create/list memberships; unknown roles are `422 unknown_role` |
+| PATCH | `/v1/memberships/{id}` | Update roles or status; unknown roles are `422 unknown_role` |
 | POST/GET | `/v1/tenants/{tid}/groups` | Create / list groups (filter: `display_name`, `external_id`) |
 | GET/PATCH/DELETE | `/v1/groups/{id}` | One group |
 | GET | `/v1/groups/{id}/members` | List members |
@@ -94,7 +94,7 @@ For IdPs, see [SCIM provisioning](scim.md). Scope `scim:<tenant id>`.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST/GET | `/v1/tenants/{tid}/invitations` | Create/list |
+| POST/GET | `/v1/tenants/{tid}/invitations` | Create/list; unknown roles are `422 unknown_role` |
 | DELETE | `/v1/invitations/{id}` | Revoke |
 | POST | `/v1/invitations/{token}/accept` | Accept |
 

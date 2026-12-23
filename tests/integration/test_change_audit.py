@@ -162,7 +162,7 @@ def _member(env, subject: str, **body) -> tuple[str, str]:
 
 
 def test_membership_history(env):
-    uid, mid = _member(env, "s", roles=["reader", "unknown"])
+    uid, mid = _member(env, "s", roles=["reader"])
     for _ in range(2):  # the repetition changes nothing
         env.admin("PATCH", f"/v1/memberships/{mid}", {"status": "suspended", "roles": []})
     entries = _entries(env, user_id=uid)
@@ -173,7 +173,6 @@ def test_membership_history(env):
     for e in entries:
         assert (e["tenant_id"], e["application_id"]) == (env.tenant, env.app)
         assert e["request"] == {"actor": "apikey:env", "membership_id": mid}
-    # What was assigned, not what was asked for.
     assert entries[0]["response"] == {"status": "active", "roles": ["reader"]}
     assert entries[1]["response"] == {
         "status": "suspended",

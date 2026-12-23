@@ -519,6 +519,7 @@ class SqlAlchemyStore:
         roles: set[str] | None = None,
         audit: ChangeAudit | None = None,
     ) -> MembershipModel:
+        """Raises :class:`UnknownNamesError` (nothing written) for unknown roles."""
         with self.session() as s:
             row = orm.Membership(
                 id=str(uuid.uuid4()),
@@ -532,13 +533,14 @@ class SqlAlchemyStore:
             if roles:
                 role_rows = self._assignable_roles(
                     s, tenant_id=tenant_id, application_id=application_id, names=roles
-                ).values()
+                )
+                UnknownNamesError.check("role", roles, role_rows)
                 self._replace_links(
                     s,
                     orm.membership_roles,
                     "membership_id",
                     row.id,
-                    {r.id for r in role_rows},
+                    {r.id for r in role_rows.values()},
                     set(),
                 )
             names = self.membership_role_names(s, row.id)
@@ -616,7 +618,8 @@ class SqlAlchemyStore:
         roles: set[str] | None = None,
         audit: ChangeAudit | None = None,
     ) -> MembershipModel | None:
-        """Set status and/or roles (``None``: keep) in one transaction."""
+        """Set status and/or roles (``None``: keep) in one transaction. Raises
+        :class:`UnknownNamesError` (nothing written) for unknown roles."""
         with self.session() as s:
             membership = s.get(orm.Membership, membership_id)
             if membership is None:
@@ -628,13 +631,14 @@ class SqlAlchemyStore:
                     tenant_id=membership.tenant_id,
                     application_id=membership.application_id,
                     names=roles,
-                ).values()
+                )
+                UnknownNamesError.check("role", roles, role_rows)
                 self._replace_links(
                     s,
                     orm.membership_roles,
                     "membership_id",
                     membership_id,
-                    {r.id for r in role_rows},
+                    {r.id for r in role_rows.values()},
                 )
             if status is not None:
                 membership.status = status

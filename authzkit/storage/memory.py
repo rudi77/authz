@@ -194,6 +194,11 @@ class InMemoryStore:
         status: str = MEMBERSHIP_STATUS_ACTIVE,
         roles: set[str] | None = None,
     ) -> Membership:
+        """Same contract as the SQL store."""
+        found = self.find_assignable_roles(
+            tenant_id=tenant_id, application_id=application_id, names=roles or set()
+        )
+        UnknownNamesError.check("role", roles or set(), found)
         membership = Membership(
             id=_new_id(),
             tenant_id=tenant_id,
@@ -203,12 +208,7 @@ class InMemoryStore:
             roles=frozenset(roles or set()),
         )
         self.memberships[membership.id] = membership
-        self.membership_roles[membership.id] = {
-            r.id
-            for r in self.find_assignable_roles(
-                tenant_id=tenant_id, application_id=application_id, names=roles or set()
-            ).values()
-        }
+        self.membership_roles[membership.id] = {r.id for r in found.values()}
         return membership
 
     def get_membership(
@@ -228,14 +228,13 @@ class InMemoryStore:
 
     def set_membership_roles(self, membership_id: str, role_names: set[str]) -> None:
         membership = self.memberships[membership_id]
-        self.membership_roles[membership_id] = {
-            r.id
-            for r in self.find_assignable_roles(
-                tenant_id=membership.tenant_id,
-                application_id=membership.application_id,
-                names=role_names,
-            ).values()
-        }
+        found = self.find_assignable_roles(
+            tenant_id=membership.tenant_id,
+            application_id=membership.application_id,
+            names=role_names,
+        )
+        UnknownNamesError.check("role", role_names, found)
+        self.membership_roles[membership_id] = {r.id for r in found.values()}
         self.memberships[membership_id] = replace(membership, roles=frozenset(role_names))
 
     def is_user_membership_active(
