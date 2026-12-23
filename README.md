@@ -24,7 +24,7 @@ agent runtimes, and tool guards remain the Policy Enforcement Points.
 OAuth 2.0 in three roles — Resource Server, Authorization Server,
 admin OIDC login — multi-process state, audit retention, observability,
 container hardening, fail-closed defaults) are in. Customer-readiness
-gaps remaining: load-tested production deployment, SCIM, gRPC API,
+gaps remaining: load-tested production deployment, gRPC API,
 ReBAC, full admin console.
 
 See [`SECURITY.md`](SECURITY.md) for the threat model, fail-closed

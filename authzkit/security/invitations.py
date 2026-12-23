@@ -18,8 +18,11 @@ import hmac
 import logging
 import secrets
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+
+from authzkit.audit.logger import ChangeAudit
+from authzkit.provisioning import UnknownNamesError
 
 INVITATION_STATUS_PENDING = "pending"
 INVITATION_STATUS_ACCEPTED = "accepted"
@@ -76,8 +79,15 @@ class InvitationService:
         invited_by_user_id: str | None = None,
         ttl: timedelta = timedelta(days=7),
     ) -> InvitationToken:
+        """Raises :class:`UnknownNamesError` for unknown roles: the invitee
+        could not do anything about them when accepting."""
         from authzkit.storage import orm
 
+        names = {r.strip() for r in roles if r.strip()}
+        found = self.store.find_assignable_roles(
+            tenant_id=tenant_id, application_id=application_id, names=names
+        )
+        UnknownNamesError.check("role", names, found)
         plaintext = secrets.token_urlsafe(32)
         token_hash = _hash_token(plaintext)
         expires_at = datetime.now(UTC) + ttl
@@ -87,7 +97,7 @@ class InvitationService:
                 application_id=application_id,
                 email=email.lower().strip(),
                 token_hash=token_hash,
-                roles=",".join(sorted(set(r.strip() for r in roles if r.strip()))),
+                roles=",".join(sorted(names)),
                 status=INVITATION_STATUS_PENDING,
                 invited_by_user_id=invited_by_user_id,
                 expires_at=expires_at,
@@ -101,6 +111,7 @@ class InvitationService:
         plaintext: str,
         *,
         accepting_user_id: str,
+        audit: ChangeAudit | None = None,
     ) -> InvitationRecord:
         from sqlalchemy import select, update
 
@@ -158,6 +169,10 @@ class InvitationService:
                 application_id=application_id,
                 user_id=accepting_user_id,
                 roles=set(roles) or None,
+                audit=audit
+                and replace(
+                    audit, details={"source": "invitation", "invitation_id": invitation_id}
+                ),
             )
         except Exception:
             # Best-effort revert so the operator can retry. A failure of the

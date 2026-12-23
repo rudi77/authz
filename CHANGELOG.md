@@ -1,5 +1,75 @@
 # Changelog
 
+## Unreleased — Audit of access changes
+
+### New
+
+- Changes to memberships, role permissions, groups and SCIM users are written to the
+  audit log with `decision: "admin"`, in the same transaction as the change.
+  See `docs/operations.md`.
+- `GET /v1/audit?user_id=…`.
+
+### Changed
+
+- **Breaking:** creating or updating a membership and creating an invitation
+  with an unknown role name is now `422 unknown_role` and writes nothing
+  (`UnknownNamesError` in both stores). The name used to be ignored, leaving
+  the user without the role. Roles without an `application_id` must be
+  platform roles. Accepting an older invitation that names an unknown role
+  fails the same way and leaves it pending: revoke it and send a new one.
+
+### Fixed
+
+- `PATCH /v1/memberships/{id}` writes status and roles in one transaction.
+- The admin UI showed management entries in the audit log as "Denied".
+
+## Unreleased — SCIM 2.0 provisioning
+
+### New
+
+- `/scim/v2/{mapping_id}/Users` and `/Groups` (RFC 7643 / 7644) for one
+  tenant identity mapping, with discovery endpoints. Setup for Entra ID and
+  Okta: `docs/scim.md`. The protocol part is reusable without the service
+  (`authzkit.scim`).
+- API key scope `scim:<tenant id>`: only that tenant's SCIM endpoints.
+- A user the IdP deactivates or deletes has no access in that tenant,
+  whatever memberships and groups say.
+- A SCIM group takes over a local group with the same `external_id`,
+  including its roles. Name and members of SCIM groups are read-only in the
+  admin API (`409 group_managed_by_idp`).
+- Migration `0007`.
+
+## Unreleased — Groups
+
+### New
+
+- **Groups**: tenant-scoped, carry roles; members get access without a
+  membership. A membership that is not `active` always wins over groups.
+  Without groups every decision stays the same. Endpoints under
+  `/v1/tenants/{tid}/groups` and `/v1/groups/{id}`, `AuthzAdminClient`
+  methods, a `groups:` section in `authz bootstrap`, migration `0006`.
+  See `docs/rbac.md#groups`.
+- `GET /v1/tenants/{tid}/applications/{aid}/users/{uid}/access`: effective
+  permissions and the membership or group each role comes from.
+
+### Fixed
+
+- `POST /v1/resolve-context` returned no permissions for a user with only a
+  tenant-wide membership.
+- `InMemoryStore`: two applications can use the same permission name; the
+  second one used to replace the first one's.
+
+### Changed
+
+- `resolve-context` `roles` now lists every role behind `permissions`. With
+  both an application and a tenant-wide membership it used to list only the
+  former's roles.
+- `PermissionResolver.resolve_membership_permissions` takes `application_id`
+  for tenant-wide memberships and raises `ValueError` without it (was: an
+  empty set).
+- Custom storage backends need `RBACRepository.list_user_grants` and
+  `TenancyRepository.list_groups_for_user`.
+
 ## Unreleased — C# SDK
 
 ### New

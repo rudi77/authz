@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from authz_service.dependencies import get_store, require_admin
-from authz_service.management import managed_application, managed_role
+from authz_service.management import Audit, managed_application, managed_role
 from authz_service.references import require_application
 from authzkit.rbac.models import Role, RoleScope
 from authzkit.storage.sqlalchemy import SqlAlchemyStore
@@ -47,6 +47,7 @@ def create_role(
     body: RoleIn,
     app: Annotated[Application, Depends(managed_application)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
+    audit: Audit,
 ) -> RoleOut:
     try:
         scope = RoleScope(body.scope)
@@ -60,6 +61,7 @@ def create_role(
         application_id=app.id,
         tenant_id=body.tenant_id,
         description=body.description,
+        audit=audit,
     )
     return RoleOut(
         id=role.id,
@@ -101,8 +103,9 @@ def set_role_permissions(
     body: RolePermissionsIn,
     _: Annotated[Role, Depends(managed_role)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
+    audit: Audit,
 ) -> dict:
-    store.set_role_permissions(role_id, set(body.permissions))
+    store.set_role_permissions(role_id, set(body.permissions), audit=audit)
     permissions = store.list_role_permissions(role_id)
     return {"role_id": role_id, "permissions": sorted(p.name for p in permissions)}
 

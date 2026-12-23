@@ -1,6 +1,6 @@
 # RBAC
 
-Roles, permissions, memberships — the three primitives that make up
+Roles, permissions, memberships, groups — the primitives that make up
 authz's role-based core.
 
 ## Permissions
@@ -121,22 +121,23 @@ exist. Permissions from a membership are filtered to those scoped to
 this app or unscoped (platform) permissions, so a user with the
 `reviewer` role in app X can't accidentally use it in app Y.
 
-### Memberships are how access happens
+### How access happens
 
-The user record is just an identity. A user with no memberships sees
-zero permissions. To grant access:
+The user record is just an identity. A user with neither a membership
+nor a group role sees zero permissions. To grant access:
 
 1. Create the user (or let `resolve-context` auto-provision them).
-2. Create the membership with the right roles.
+2. Create the membership with the right roles, or add the user to a
+   [group](#groups) that has them.
 
 Use one of:
 
 - The admin API / SDK: `admin.create_membership(...)`
 - The invitation flow: `admin.create_invitation` → user clicks link →
   `accept_invitation` (creates the membership atomically)
-- A SCIM-style provisioner that calls the admin API
+- An IdP that fills groups over [SCIM](scim.md)
 
-Never create memberships from runtime code paths; that's a privilege
+Never create memberships or group members from runtime code paths; that's a privilege
 escalation surface.
 
 ### Updating a membership
@@ -147,6 +148,48 @@ admin.update_membership(membership_id, status="suspended") # block access
 ```
 
 Suspending a membership denies every check with `no_active_membership`.
+
+## Groups
+
+A group belongs to one tenant and carries roles. Everyone in it gets
+those roles — **no membership needed**:
+
+```python
+legal = admin.create_group(tenant.id, display_name="Legal", external_id="<idp-group-id>")
+admin.set_group_roles(legal.id, application_id=app.id, roles=["reviewer"])
+admin.add_group_member(legal.id, user.id)
+```
+
+- **Groups only carry roles**, never permissions. Applications keep
+  asking for permissions and never see group names, so they don't depend
+  on how a customer organizes its directory.
+- **Roles add up.** A user has the union of their membership roles and
+  the roles of all their groups. Tenant role overrides, tenant masks,
+  ABAC, delegation and `user ∩ agent` apply as usual.
+- **A blocked membership wins.** If the user has a membership for the
+  application or a tenant-wide one that is not `active`, their groups
+  grant nothing. To lock out someone who has access only through a
+  group, create a membership with `status="suspended"`.
+- **A group without roles in an application** grants no access to it.
+- `set_group_roles` replaces the roles in one application and leaves the
+  others alone. In a [managed application](service.md) only its manager
+  may do that. Who is *in* the group is the tenant's directory data: any
+  admin can change it, so give roles only to groups whose membership you
+  trust.
+- `external_id` is the group's id at the IdP, unique per tenant. Display
+  names are not unique. Groups are flat; nesting is not supported.
+- An IdP can fill groups over [SCIM](scim.md). A user it deactivates has no
+  access in the tenant, whatever memberships and groups say.
+
+Changes take effect on the next decision (SDK caches: after their TTL).
+
+### Why can this user do that?
+
+```python
+access = admin.get_user_access(tenant.id, app.id, user.id)
+access["permissions"]  # effective, tenant mask applied
+access["grants"]       # [{"source": "group", "source_name": "Legal", "role": "reviewer", ...}]
+```
 
 ## Effective permissions
 

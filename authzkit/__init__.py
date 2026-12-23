@@ -23,7 +23,7 @@ from authzkit.identity.base import IdentityPrincipal, normalize_principal
 from authzkit.mcp.guard import MCPGuard
 from authzkit.rbac.checker import AuthorizationEngine, AuthorizeDecision, AuthorizeRequest, Subject
 from authzkit.rbac.models import Permission, Role
-from authzkit.tenancy.models import Application, Membership, Tenant, User
+from authzkit.tenancy.models import Application, Group, Membership, Tenant, User
 from authzkit.tools.guard import ToolGuard
 
 __all__ = [
@@ -37,6 +37,7 @@ __all__ = [
     "AuthorizeDecision",
     "AuthorizeRequest",
     "AuthzError",
+    "Group",
     "IdentityPrincipal",
     "InvalidRequestError",
     "InvalidSubjectError",

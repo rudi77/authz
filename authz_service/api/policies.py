@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from authz_service.dependencies import get_store, require_admin
-from authz_service.management import Guard, managed_membership
+from authz_service.management import Audit, Guard, managed_membership
 from authz_service.references import require_tenant
 from authzkit.storage.sqlalchemy import SqlAlchemyStore
 from authzkit.tenancy.models import Application, Membership
@@ -41,6 +41,17 @@ class MembershipPatch(BaseModel):
     status: str | None = None
 
 
+def _membership_out(membership: Membership) -> MembershipOut:
+    return MembershipOut(
+        id=membership.id,
+        tenant_id=membership.tenant_id,
+        application_id=membership.application_id,
+        user_id=membership.user_id,
+        roles=sorted(membership.roles),
+        status=membership.status,
+    )
+
+
 def _membership_application(body: MembershipIn, guard: Guard) -> Application | None:
     return guard.application(body.application_id) if body.application_id else None
 
@@ -55,6 +66,7 @@ def create_membership(
     body: MembershipIn,
     app: Annotated[Application | None, Depends(_membership_application)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
+    audit: Audit,
 ) -> MembershipOut:
     tenant = require_tenant(store, tenant_id)
     membership = store.create_membership(
@@ -63,15 +75,9 @@ def create_membership(
         user_id=body.user_id,
         roles=set(body.roles) or None,
         status=body.status,
+        audit=audit,
     )
-    return MembershipOut(
-        id=membership.id,
-        tenant_id=membership.tenant_id,
-        application_id=membership.application_id,
-        user_id=membership.user_id,
-        roles=sorted(membership.roles),
-        status=membership.status,
-    )
+    return _membership_out(membership)
 
 
 @router.get(
@@ -126,25 +132,14 @@ def update_membership(
     body: MembershipPatch,
     _: Annotated[Membership, Depends(managed_membership)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
+    audit: Audit,
 ) -> MembershipOut:
-
-    from authzkit.storage import orm
-
-    with store.session() as s:
-        row = s.get_one(orm.Membership, membership_id)
-        if body.status is not None:
-            row.status = body.status
-        s.commit()
-    if body.roles is not None:
-        store.set_membership_roles(membership_id, set(body.roles))
-    with store.session() as s:
-        row = s.get_one(orm.Membership, membership_id)
-        names = store.membership_role_names(s, row.id)
-    return MembershipOut(
-        id=row.id,
-        tenant_id=row.tenant_id,
-        application_id=row.application_id,
-        user_id=row.user_id,
-        roles=sorted(names),
-        status=row.status,
+    membership = store.update_membership(
+        membership_id,
+        status=body.status,
+        roles=set(body.roles) if body.roles is not None else None,
+        audit=audit,
     )
+    if membership is None:
+        raise HTTPException(status_code=404, detail={"reason": "membership_not_found"})
+    return _membership_out(membership)

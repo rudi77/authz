@@ -40,7 +40,7 @@ AUTHZ_AUDIT_ALL=true
 
 Each row carries:
 
-- Decision (`allow` / `deny`) and reason code
+- Decision (`allow` / `deny`, or `admin` for a management change) and reason code
 - Tenant + application + user/agent ids
 - Resource + action
 - The full request and response envelopes
@@ -53,6 +53,55 @@ Use it for:
 - **Compliance**: "show me every action that touched contract X"
 - **Debugging**: "why did this deny? — read the reason code, then
   inspect the request envelope"
+
+### Changes to access
+
+Changes to memberships, role permissions, groups and SCIM users leave an entry with
+`decision: "admin"`, written in the same transaction as the change. Requests
+that change nothing leave none.
+
+| `resource.action` | Reason |
+|---|---|
+| `membership.create` / `.update` | `membership_created`, `membership_updated`, with status and roles; an update also has the previous ones |
+| `role.create` / `.set_permissions` / `.delete` | `role_created`, `role_permissions_changed`, `role_deleted`, with the permissions added and removed |
+| `permission.deprecate` / `.restore` | `permissions_deprecated`, `permissions_restored` — a catalog update that changes every role holding them |
+| `group.create` / `.update` / `.delete` | `group_created`, `group_updated`, `group_deleted` |
+| `group.take_over` | `group_taken_over` — the IdP took over a prepared local group |
+| `group.add_member` / `.remove_member` | `group_member_added`, `group_member_removed` — one entry per user, also when the group or the user is deleted |
+| `group.set_roles` | `group_roles_changed`, with the roles before and after |
+| `user.provision` / `.update` / `.deprovision` | `user_provisioned`, `user_updated`, `user_deprovisioned` |
+| `user.activate` / `.deactivate` | `user_activated`, `user_deactivated` |
+
+`request.actor` is who did it (`apikey:<id>`, `client:<id>`,
+`session:<subject>`); for SCIM, `request.source` is `scim` and
+`request.mapping_id` names the connection. A membership from an accepted
+invitation has `request.source` `invitation` and the `request.invitation_id`;
+its actor is the application that redeemed the token.
+
+This covers every way to make the change: the admin API, `PUT …/catalog`,
+`PUT …/state` and tenant role overrides. A role with a `tenant_id` replaces the
+application's role of the same name in that tenant. A role with an `agent_id`
+holds that agent's permissions.
+
+Entries contain user ids and the
+names of changed attributes, but no user names or e-mail addresses. Group
+names are included.
+
+When did this user get or lose access?
+
+```bash
+curl -H "X-API-Key: $KEY" \
+  "http://localhost:8080/v1/audit?decision=admin&user_id=$USER_ID"
+```
+
+This lists what was done to the user. Changes to a role or to the roles of a
+group affect all its holders and name no user; look those up with `tenant_id`.
+Application-wide roles belong to no tenant, so a `tenant_id` filter leaves them
+out.
+
+A first sync of a large directory, or a first `PUT …/state`, writes one entry
+per user and per group member. Tenants, tenant masks, API keys, agents and
+their roles, delegations and the sending of invitations are not audited yet.
 
 ### Retention
 

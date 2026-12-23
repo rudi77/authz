@@ -36,6 +36,7 @@ A DB-backed key carries one or more scopes:
 | `admin` | Full read/write on management endpoints + runtime endpoints |
 | `runtime` | The four PEP endpoints only (`resolve-context`, `authorize`, `bulk-authorize`, `effective-permissions`) |
 | `tenant:<id>` | Runtime + management restricted to a single tenant |
+| `scim:<tenant id>` | Only the [SCIM endpoints](scim.md) of this tenant, for its IdP |
 
 A key with `tenant:<id>` may pass the runtime *capability* check
 (it's a runtime-eligible key) but every per-request call goes

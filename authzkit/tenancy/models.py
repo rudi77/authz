@@ -79,6 +79,26 @@ class Membership:
     status: str = MEMBERSHIP_STATUS_ACTIVE
 
 
+GROUP_SOURCE_LOCAL = "local"
+GROUP_SOURCE_SCIM = "scim"  # name and members belong to the IdP
+
+
+@dataclass(frozen=True)
+class Group:
+    """A tenant's set of users that carries roles, like a membership does.
+
+    Who is in the group is directory data (local or from an IdP); what the
+    group may do is decided here, only ever through roles.
+    """
+
+    id: str
+    tenant_id: str
+    display_name: str
+    # The group's stable id at the IdP (SCIM ``externalId``), unique per tenant.
+    external_id: str | None = None
+    source: str = GROUP_SOURCE_LOCAL
+
+
 @dataclass(frozen=True)
 class TenantIdentityMapping:
     """Maps an external IdP tenant id to an internal tenant."""

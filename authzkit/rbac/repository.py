@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from authzkit.rbac.models import Permission, Role
+from authzkit.rbac.models import Permission, Role, UserGrant
 
 
 class RBACRepository(Protocol):
@@ -22,7 +22,10 @@ class RBACRepository(Protocol):
     def list_role_permissions(self, role_id: str) -> list[Permission]: ...
     def list_application_permissions(self, application_id: str) -> list[Permission]: ...
 
-    # Membership-driven permission resolution
+    # Membership- and group-driven permission resolution
+    def list_user_grants(
+        self, *, tenant_id: str, application_id: str, user_id: str
+    ) -> list[UserGrant]: ...
     def resolve_user_permissions(
         self, *, tenant_id: str, application_id: str, user_id: str
     ) -> set[str]: ...
@@ -45,6 +48,7 @@ class RBACRepository(Protocol):
     # Activity status checks
     def is_tenant_active(self, tenant_id: str) -> bool: ...
     def is_application_active(self, application_id: str) -> bool: ...
+    # True for an active membership, or for a group role without any membership.
     def is_user_membership_active(
         self, *, tenant_id: str, application_id: str, user_id: str
     ) -> bool: ...

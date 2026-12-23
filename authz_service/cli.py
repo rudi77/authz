@@ -113,6 +113,14 @@ def cmd_bootstrap(args: argparse.Namespace) -> None:
         memberships:
           - user_id: 00000000-0000-0000-0000-000000000001
             roles: [legal_reviewer]
+        groups:
+          - name: Legal Team
+            external_id: 5f0c...   # optional: the group's id at the IdP
+            roles: [legal_reviewer]
+            members: [00000000-0000-0000-0000-000000000001]
+
+    Groups are found by ``external_id`` if given, else by name. Their roles in
+    this application are replaced; members are only added, never removed.
     """
     spec = _load_spec(args.spec)
     with _admin_client(args) as client:
@@ -189,6 +197,33 @@ def cmd_bootstrap(args: argparse.Namespace) -> None:
                 roles=m.get("roles") or [],
             )
             print(f"  membership user={m['user_id']} roles={m.get('roles')} ({membership.id})")
+
+        # Groups — find-or-create.
+        for g in spec.get("groups", []):
+            external_id = g.get("external_id")
+            found = (
+                client.list_groups(tenant.id, external_id=external_id)
+                if external_id
+                else client.list_groups(tenant.id, display_name=g["name"])
+            )
+            if len(found) > 1:
+                raise SystemExit(f"group name {g['name']!r} is ambiguous; set external_id")
+            group = (
+                found[0]
+                if found
+                else client.create_group(
+                    tenant.id, display_name=g["name"], external_id=external_id
+                )
+            )
+            client.set_group_roles(
+                group.id, application_id=application.id, roles=g.get("roles") or []
+            )
+            if group.source == "local":
+                for user_id in g.get("members") or []:
+                    client.add_group_member(group.id, user_id)
+            elif g.get("members"):
+                print(f"  skip members of {group.display_name}: provisioned by the IdP")
+            print(f"  group {group.display_name} ({group.id}) roles={g.get('roles') or []}")
 
         # Agents
         for a in spec.get("agents", []):

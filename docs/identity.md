@@ -105,8 +105,9 @@ internal tenant. Three resolution paths, in order:
    `tenant_identity_mappings` table. Set this up with
    `POST /v1/tenants/{id}/mappings` or the admin SDK's
    `map_tenant_external`.
-3. **Single-tenant inference**. If the user already has exactly one
-   active membership, that tenant wins.
+3. **Single-tenant inference**. If the user has access to exactly one
+   tenant (active membership, or a group role in the application), that
+   tenant wins.
 
 If none resolves, the PDP returns `no_active_membership` (the principal
 is anonymous as far as the PDP knows).
@@ -121,9 +122,9 @@ It will **not** create the tenant unless you flip
 `AUTHZ_AUTO_PROVISION_TENANT=true` — that's a business decision (does
 the IdP know about all your tenants? do you want self-service?).
 
-It will **never** create memberships. Memberships are how access is
-granted, so they require an explicit admin action: invitation,
-SCIM provision, manual API call.
+It will **never** create memberships or group members (a `groups` claim
+is ignored). They are how access is granted, so they require an explicit admin action: invitation,
+[SCIM provisioning](scim.md) (group members), manual API call.
 
 ## See also
 

@@ -39,8 +39,9 @@ class TenantContextResolver:
       1. Find or create the internal user from the external identity.
       2. Resolve the tenant — first via explicit application slug + membership,
          then via external tenant id mapping.
-      3. Load the membership that scopes the user to the tenant + application.
-      4. Resolve the membership's roles into permissions.
+      3. Check the user's access to the tenant + application: an active
+         membership, or a group role when there is no membership.
+      4. Resolve the roles from both into permissions.
 
     Setting ``allow_auto_provision_user=True`` lets the resolver create the
     user record on first sight; auto-provisioning a tenant requires
@@ -72,33 +73,26 @@ class TenantContextResolver:
             raise InvalidRequestError(f"unknown application: {application_slug}")
 
         user = self._resolve_user(principal)
-        tenant = self._resolve_tenant(principal, explicit_tenant_id)
+        tenant = self._resolve_tenant(principal, application.id, explicit_tenant_id)
         if tenant.status != TENANT_STATUS_ACTIVE:
             raise TenantNotActiveError(tenant.id)
 
-        membership = self.repository.get_membership(
-            tenant_id=tenant.id,
-            application_id=application.id,
-            user_id=user.id,
-        )
-        if membership is None:
-            # Fall back to a tenant-wide membership when the application-scoped
-            # one is absent. Application-scoped wins when both exist.
-            membership = self.repository.get_membership(
-                tenant_id=tenant.id, application_id=None, user_id=user.id
-            )
-        if membership is None or membership.status != MEMBERSHIP_STATUS_ACTIVE:
+        if not self.permission_resolver.is_user_active(
+            tenant_id=tenant.id, application_id=application.id, user_id=user.id
+        ):
             raise NoActiveMembershipError(
                 f"user {user.id} has no active membership in tenant {tenant.id}"
             )
 
-        permissions = self.permission_resolver.resolve_membership_permissions(membership)
+        grants = self.permission_resolver.list_user_grants(
+            tenant_id=tenant.id, application_id=application.id, user_id=user.id
+        )
         return UserContext(
             tenant_id=tenant.id,
             application_id=application.id,
             user_id=user.id,
-            roles=frozenset(membership.roles),
-            permissions=frozenset(permissions),
+            roles=frozenset(g.role for g in grants),
+            permissions=frozenset().union(*(g.permissions for g in grants)),
         )
 
     def _resolve_user(self, principal: IdentityPrincipal) -> User:
@@ -121,7 +115,10 @@ class TenantContextResolver:
         return user
 
     def _resolve_tenant(
-        self, principal: IdentityPrincipal, explicit_tenant_id: str | None
+        self,
+        principal: IdentityPrincipal,
+        application_id: str,
+        explicit_tenant_id: str | None,
     ) -> Tenant:
         if explicit_tenant_id:
             tenant = self.repository.get_tenant(explicit_tenant_id)
@@ -136,7 +133,7 @@ class TenantContextResolver:
             )
             if tenant is not None:
                 return tenant
-        # Use a single existing membership when there's no ambiguity.
+        # Use the only tenant the user has access to when there's no ambiguity.
         user = self.repository.find_user_by_external_identity(
             principal.provider, principal.issuer, principal.subject
         )
@@ -144,6 +141,16 @@ class TenantContextResolver:
             memberships: list[Membership] = self.repository.list_memberships_for_user(user.id)
             active = [m for m in memberships if m.status == MEMBERSHIP_STATUS_ACTIVE]
             unique_tenants = {m.tenant_id for m in active}
+            unique_tenants |= {
+                tenant_id
+                for tenant_id in {
+                    g.tenant_id for g in self.repository.list_groups_for_user(user.id)
+                }
+                - unique_tenants
+                if self.permission_resolver.is_user_active(
+                    tenant_id=tenant_id, application_id=application_id, user_id=user.id
+                )
+            }
             if len(unique_tenants) == 1:
                 tenant_id = next(iter(unique_tenants))
                 tenant = self.repository.get_tenant(tenant_id)

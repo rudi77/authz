@@ -14,14 +14,13 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from authz_service.config import Settings, get_settings
 from authz_service.dependencies import (
     get_invitation_service,
     get_store,
     require_admin,
     require_caller,
 )
-from authz_service.management import Guard
+from authz_service.management import Audit, Guard
 from authz_service.references import require_tenant
 from authzkit.security.invitations import InvitationError, InvitationService
 from authzkit.storage.sqlalchemy import SqlAlchemyStore
@@ -144,7 +143,7 @@ def accept_invitation(
     body: InvitationAccept,
     invitations: Annotated[InvitationService, Depends(get_invitation_service)],
     store: Annotated[SqlAlchemyStore, Depends(get_store)],
-    settings: Annotated[Settings, Depends(get_settings)],
+    audit: Audit,
 ) -> InvitationOut:
     # Resolve / provision the accepting user from the principal claims.
     user, _ = store.upsert_user_from_identity(
@@ -155,7 +154,7 @@ def accept_invitation(
         external_tenant_id=body.external_tenant_id,
     )
     try:
-        record = invitations.accept(token, accepting_user_id=user.id)
+        record = invitations.accept(token, accepting_user_id=user.id, audit=audit)
     except InvitationError as e:
         raise HTTPException(status_code=400, detail={"reason": e.reason}) from e
     return InvitationOut(

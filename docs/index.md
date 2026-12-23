@@ -21,6 +21,7 @@ enforcement points.
 | Run something in 60 seconds | [Getting Started](getting-started.md) |
 | Wire up your IdP | [Identity & JWT](identity.md) |
 | Define roles and permissions | [RBAC](rbac.md) |
+| Sync users and groups from an IdP | [SCIM](scim.md) |
 | Protect an agent run | [Agents](agents.md) |
 | Gate tool calls | [Tools & MCP](tools-and-mcp.md) |
 | Add per-attribute rules | [ABAC Policies](policies.md) |

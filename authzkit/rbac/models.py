@@ -73,3 +73,22 @@ class Role:
     is_system: bool = False
     # Set on the internal role carrying a provisioned agent's permissions.
     agent_id: str | None = None
+
+
+GRANT_SOURCE_MEMBERSHIP = "membership"
+GRANT_SOURCE_GROUP = "group"
+
+
+@dataclass(frozen=True)
+class UserGrant:
+    """One role a user holds in a tenant + application, and where it comes from.
+
+    A user's permissions are the union over their grants, so the grants also
+    answer "why can this user do X?". Tenant masks and ABAC apply on top.
+    """
+
+    source: str  # ``membership`` | ``group``
+    source_id: str
+    source_name: str | None  # the group's display name
+    role: str
+    permissions: frozenset[str] = frozenset()

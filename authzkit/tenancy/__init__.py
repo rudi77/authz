@@ -3,6 +3,7 @@
 from authzkit.tenancy.models import (
     Application,
     ExternalIdentity,
+    Group,
     Membership,
     Tenant,
     TenantIdentityMapping,
@@ -12,6 +13,7 @@ from authzkit.tenancy.models import (
 __all__ = [
     "Application",
     "ExternalIdentity",
+    "Group",
     "Membership",
     "Tenant",
     "TenantIdentityMapping",

@@ -11,6 +11,7 @@ from typing import Any, Protocol
 from authzkit.tenancy.models import (
     Application,
     ExternalIdentity,
+    Group,
     Membership,
     Tenant,
     TenantIdentityMapping,
@@ -75,6 +76,9 @@ class TenancyRepository(Protocol):
         roles: set[str] | None = None,
     ) -> Membership: ...
     def set_membership_roles(self, membership_id: str, role_names: set[str]) -> None: ...
+
+    # Groups
+    def list_groups_for_user(self, user_id: str) -> list[Group]: ...
 
     # Tenant feature flags
     def get_tenant_feature_flags(
